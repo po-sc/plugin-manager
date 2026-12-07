@@ -284,15 +284,12 @@ final class AppState: ObservableObject {
             let found = await Task.detached(priority: .userInitiated) { () -> [String: [RelatedItem]] in
                 var finder = RelatedFinder(allPlugins: all, receipts: index)
                 finder.removing = ids
-                var out: [String: [RelatedItem]] = [:]
-                for p in whole {
-                    if Task.isCancelled { break }
-                    out[p.id] = finder.find(for: p)
-                }
-                return out
+                return finder.find(for: whole)
             }.value
             guard !Task.isCancelled, gen == scanGeneration else { return }
             related.merge(found) { _, b in b }
+            // «Проверь» — без галочки по умолчанию
+            relatedOff.formUnion(found.values.flatMap { $0.filter { $0.tier == .confirm }.map(\.path) })
             relatedLoading = false
         }
     }
@@ -386,6 +383,7 @@ final class AppState: ObservableObject {
             guard !Task.isCancelled else { return }
             leftovers = found
             leftoversOff = leftoversOff.intersection(Set(found.flatMap { $0.items.map(\.path) }))
+                .union(found.flatMap { $0.items.filter { $0.tier == .confirm }.map(\.path) })
         }
     }
 

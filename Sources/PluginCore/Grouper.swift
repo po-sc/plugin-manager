@@ -90,6 +90,7 @@ public enum Grouper {
             g.p.formats[it.b.format, default: []].append(it.b.path)
             let dom = NameRules.domain(it.b.info.bundleID)
             if !dom.isEmpty && !g.p.domains.contains(dom) { g.p.domains.append(dom) }
+            if let bid = it.b.info.bundleID, !bid.isEmpty, !g.p.bundleIDs.contains(bid) { g.p.bundleIDs.append(bid) }
             let ver = it.b.info.version
             if it.b.format == .AU {
                 if !ver.isEmpty { g.p.version = ver }
@@ -116,7 +117,8 @@ public enum Grouper {
             for f in fm.keys { fm[f] = fm[f]!.sorted() }
             byVendor["Waves", default: []].append(Plugin(vendor: "Waves", name: w.name, version: w.version, viaShell: true,
                                                          bundle: w.path, formats: fm, vendorSource: .waves,
-                                                         domains: ["wavesaudio", "waves"]))
+                                                         domains: ["wavesaudio", "waves"],
+                                                         bundleIDs: w.bundleID.map { [$0] } ?? []))
         }
 
         let vendors = byVendor

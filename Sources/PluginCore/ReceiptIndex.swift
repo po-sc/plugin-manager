@@ -18,8 +18,13 @@ public struct ReceiptIndex: Codable, Sendable {
 
     public var packages: [Package]
     public var stamp: Double
+    /// Версия формата кэша: меняется — индекс перестраивается.
+    public var format: Int?
+    static let currentFormat = 2
 
-    public init(packages: [Package], stamp: Double = 0) { self.packages = packages; self.stamp = stamp }
+    public init(packages: [Package], stamp: Double = 0) {
+        self.packages = packages; self.stamp = stamp; self.format = Self.currentFormat
+    }
 
     static let receiptsDir = "/var/db/receipts"
 
@@ -29,7 +34,7 @@ public struct ReceiptIndex: Codable, Sendable {
     public static func load(cache: URL? = defaultCache) -> ReceiptIndex {
         let stamp = ((try? FileManager.default.attributesOfItem(atPath: receiptsDir))?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
         if let c = cache, let d = try? Data(contentsOf: c), let idx = try? JSONDecoder().decode(ReceiptIndex.self, from: d),
-           idx.stamp == stamp, stamp > 0 {
+           idx.stamp == stamp, stamp > 0, idx.format == currentFormat {
             return idx
         }
         let idx = build(stamp: stamp)
@@ -67,8 +72,9 @@ public struct ReceiptIndex: Codable, Sendable {
     static func absolutePaths(prefix: String, lsbom: String) -> [String] {
         var base = "/" + prefix.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         if base == "/" { base = "" }
-        return lsbom.split(separator: "\n").compactMap { line in
-            var s = String(line)
+        // Делим по скалярам: в BOM встречаются файлы «Icon\r», а Swift считает «\r\n» одним символом
+        return lsbom.unicodeScalars.split(separator: "\n").compactMap { line in
+            var s = String(String.UnicodeScalarView(line))
             if s.hasPrefix("./") { s.removeFirst(2) } else if s == "." { return nil }
             guard !s.isEmpty else { return nil }
             return base + "/" + s
@@ -89,6 +95,12 @@ public struct ReceiptIndex: Codable, Sendable {
     }
 
     // MARK: Запросы
+
+    /// Пакеты, которые поставили хотя бы один из этих файлов.
+    public func packages(owning files: [String]) -> [Package] {
+        let set = Set(files)
+        return packages.filter { $0.paths.contains(where: set.contains) }
+    }
 
     /// Пакеты продуктов, которые поставили хотя бы один из этих файлов (вместе с соседними пакетами продукта).
     public func products(owning files: [String]) -> Set<String> {

@@ -1,274 +1,347 @@
 import Foundation
 
-/// Связанный с плагином файл: пресеты, настройки, данные, документация.
+/// Уровень уверенности: `auto` — галочка стоит сразу, `confirm` — показывается без галочки, решает пользователь.
+public enum RelatedTier: String, Sendable, Hashable, Codable { case auto, confirm }
+
+/// Связанный с плагином файл или папка: пресеты, настройки, контент, документация, standalone-приложение.
 public struct RelatedItem: Hashable, Identifiable, Sendable {
     public var path: String
     public var size: Int64
-    /// Откуда известно: «установщик» (квитанция pkg) или «по имени».
+    /// Откуда известно: «установщик», «bundle id», «папка вендора», «по имени».
     public var source: String
+    public var tier: RelatedTier
+    /// Почему без галочки («общая для семейства: …», «твои файлы в Документах»).
+    public var note: String?
     public var id: String { path }
-    public init(path: String, size: Int64, source: String = "по имени") { self.path = path; self.size = size; self.source = source }
+    public init(path: String, size: Int64, source: String = "по имени", tier: RelatedTier = .auto, note: String? = nil) {
+        self.path = path; self.size = size; self.source = source; self.tier = tier; self.note = note
+    }
 }
 
-/// Поиск пресетов, настроек, контента и документации плагина.
+/// Кто есть плагин для поиска его данных. Всё выводится из самого плагина на любом Маке — без настройки под вендоров.
+public struct PluginIdentity: Sendable {
+    /// Ключи имени (alnum): имя, «вендор+имя», имена файлов (без хвостов Mono/(m)/AUHook, без префикса iz/вендора),
+    /// хвост bundle id (`com.izotope.AU.OZONE12EQ` → `ozone12eq`).
+    public var keys: Set<String>
+    /// Канонические bundle id (alnum, без сегментов формата и версий): `comfabfilterproq4`.
+    public var canon: Set<String>
+    /// Домены bundle id: `fabfilter`, `izotope`.
+    public var domains: Set<String>
+    /// Возможные имена папки вендора (alnum).
+    public var vendorAliases: Set<String>
+}
+
+/// Поиск данных плагина. Порядок и правила (аудит Fable по 685 плагинам, 30 вендорам):
 ///
-/// Два источника:
-/// 1. Квитанции установщика (`ReceiptIndex`): всё, что поставил .pkg этого плагина и соседние пакеты продукта
-///    (…Mantra….Content), — если в пути есть имя плагина.
-/// 2. Точное имя плагина (без учёта регистра) в `<Vendor>`-папках пользователя и системы:
-///    `Library/Application Support`, `Library/Audio/Presets`, `Documents`, `/Users/Shared`, `Library/Preferences/*.plist`,
-///    а также standalone-приложение `/Applications/[<Vendor>/]<Plugin>.app`.
-///
-/// Никогда не берётся: папки самих плагинов, папка вендора целиком, то, что содержит файлы других плагинов,
-/// то, что названо именем другого плагина, и то, что ставил пакет другого продукта.
+/// A. **Идентичность** выводится из плагина (`PluginIdentity`).
+/// B. **Папки вендора** находятся в стандартных корнях по псевдонимам вендора (+ общие хвосты «Audio», «DSP», «(UADx)»…).
+/// C. **Владение:** элемент принадлежит плагину, если его имя = ключ + (ничего | версия | известный хвост: Presets,
+///    User Presets, Manual, (s)…), после ключа стоит разделитель, и у другого плагина нет более длинного подходящего ключа.
+///    Так «Mantras», «Compressor» для «Comp», «EchoBoy Jr» для «EchoBoy» — не совпадают, а «Serum 2 Presets» — да.
+/// D. **Bundle id:** настройки, кэши, сохранённое состояние, названные идентификатором плагина.
+/// E. **Квитанции установщика:** пакеты, поставившие файлы плагина, и их файлы с именем плагина; папка внутри папки
+///    вендора, которую ставил только этот плагин.
+/// F. **Уровни:** Документы и Музыка, папки «User», общие для семейства или нескольких плагинов, корневые
+///    приложения без подтверждения — без галочки.
+/// Никогда: корни и папки вендоров целиком, папки плагинов, лицензии/хелперы, бандлы чужих приложений, полнотекстовый
+/// поиск по Документам.
 public struct RelatedFinder: Sendable {
     public var home: String
     /// Префикс системного корня ("" — настоящий «/»; в тестах — временная папка).
     public var system: String
     public var allPlugins: [Plugin]
     public var receipts: ReceiptIndex?
-    /// Папки плагинов (туда поиск не лезет).
     public var pluginRoots: [String]
-    public var maxDepth = 5
-    /// id плагинов, которые удаляются вместе с этим: общая папка семейства («Ozone 12» для «Ozone 12 Bass Control»)
-    /// берётся, только если удаляется всё семейство.
+    /// id плагинов, которые удаляются вместе: общие папки семейства берутся, только если удаляется всё семейство.
     public var removing: Set<String> = []
+    public var maxDepth = 4
 
     public init(home: String = NSHomeDirectory(), system: String = "", allPlugins: [Plugin],
                 receipts: ReceiptIndex? = nil, pluginRoots: [String]? = nil) {
         self.home = home; self.system = system; self.allPlugins = allPlugins; self.receipts = receipts
-        self.pluginRoots = pluginRoots ?? ScanLocations.standard(home: home).allRoots.map { $0.hasPrefix(home) ? $0 : system + $0 }
+        if let r = pluginRoots {
+            self.pluginRoots = r
+        } else {
+            let loc = ScanLocations.standard(home: home)
+            var roots = loc.folders.map(\.1).map { $0.hasPrefix(home) ? $0 : system + $0 }
+            // Waves: только папки с бандлами и оболочками; /Applications/Waves/Data — данные плагинов
+            let waves = system + loc.wavesRoot
+            for x in (try? FileManager.default.contentsOfDirectory(atPath: waves)) ?? []
+                where x.hasPrefix("Plug-Ins V") || x.hasPrefix("WaveShells V") { roots.append(waves + "/" + x) }
+            self.pluginRoots = roots
+        }
     }
 
-    // MARK: Места
+    // MARK: Корни
 
-    var vendorRoots: [String] {
-        [home + "/Library/Application Support", system + "/Library/Application Support",
-         home + "/Library/Audio/Presets", system + "/Library/Audio/Presets",
-         home + "/Documents", system + "/Users/Shared"]
+    /// Корни, где лежат папки вендоров. `confirm` — пользовательский контент, только без галочки.
+    var vendorRoots: [(path: String, confirm: Bool)] {
+        [(home + "/Library/Application Support", false), (system + "/Library/Application Support", false),
+         (home + "/Library/Audio/Presets", false), (system + "/Library/Audio/Presets", false),
+         (system + "/Users/Shared", false), (home + "/Library/Preferences", false), (system + "/Library/Preferences", false),
+         (home + "/Library/Caches", false), (home + "/Library/Logs", false),
+         (system + "/Applications", false), (home + "/Applications", false),
+         (home + "/Documents", true), (home + "/Music", true)]
     }
-    var prefRoots: [String] { [home + "/Library/Preferences", system + "/Library/Preferences"] }
-    var appRoots: [String] { [system + "/Applications", home + "/Applications"] }
+    /// Где лежат файлы, названные bundle id.
+    var idRoots: [String] {
+        [home + "/Library/Preferences", system + "/Library/Preferences", home + "/Library/Caches",
+         home + "/Library/HTTPStorages", home + "/Library/WebKit", home + "/Library/Saved Application State",
+         home + "/Library/Containers", home + "/Library/Application Scripts", home + "/Library/Logs"]
+    }
     /// Внутри этих папок может лежать связанное (сами папки — никогда).
-    var allowedRoots: [String] {
-        vendorRoots + prefRoots + appRoots + [home + "/Library/Caches", home + "/Library/Logs", home + "/Music",
-                                              system + "/Library/Caches", system + "/Library/Documentation"]
+    var allowedRoots: [String] { vendorRoots.map(\.path) + idRoots + [system + "/Library"] }
+
+    static let vendorSuffixes = ["", "audio", "audiotechnologies", "records", "digital", "dsp", "software", "music",
+                                 "plugins", "uadx", "instruments", "labs", "sound", "inc", "llc", "gmbh", "ltd"]
+    /// В обратную сторону («Native» для «Native Instruments») — только юридические хвосты.
+    static let reverseVendorSuffixes = ["inc", "llc", "gmbh", "ltd", "uadx"]
+    /// Домены bundle id, которые ничего не говорят о вендоре (шаблоны JUCE, хостинги).
+    static let genericDomains: Set<String> = ["github", "gitlab", "yourcompany", "mycompany", "company", "example", "juce",
+                                              "apple", "google", "microsoft", "audiounit", "vendor", "developer", "test"]
+    /// Обычные слова: плагин с таким именем не забирает одноимённые папки-категории глубже папки вендора.
+    static let genericWords: Set<String> = ["delay", "reverb", "comp", "compressor", "eq", "equalizer", "chorus", "limiter",
+        "gate", "filter", "bass", "drums", "drum", "keys", "piano", "strings", "vocal", "vocals", "master", "default",
+        "factory", "flanger", "phaser", "tremolo", "distortion", "saturation", "saturator", "synth", "pad", "pads", "lead",
+        "guitar", "echo", "tape", "tube", "amp", "mixer", "meter", "tuner", "user", "presets", "doubler", "deesser",
+        "exciter", "imager", "maximizer", "expander", "transient", "pitch", "vibrato", "rotary", "spring", "plate", "room", "hall"]
+    /// /Library/<X>, которые точно не папки вендоров.
+    static let systemLibraryDirs: Set<String> = ["audio", "applicationsupport", "preferences", "caches", "logs", "frameworks",
+        "extensions", "fonts", "launchagents", "launchdaemons", "privilegedhelpertools", "documentation", "developer",
+        "keychains", "security", "updates", "webserver", "apple", "coreservices", "systemextensions", "staging"]
+    static let bundleExts: Set<String> = ["app", "bundle", "framework", "plugin", "kext", "lunacomponent", "sbb", "core",
+                                          "component", "vst", "vst3", "aaxplugin", "clap", "dpm", "xpc", "appex"]
+    static let deny = ["/PACE", "iLok", "/Library/Audio/Plug-Ins/HAL", "/Library/Audio/MIDI Drivers", "/Library/Audio/MIDI Devices",
+                       "/Library/Audio/Plug-Ins/Components", "/Library/Audio/Plug-Ins/VST", "/Library/Audio/Plug-Ins/MAS",
+                       "/Library/CoreMediaIO", "/Library/DriverExtensions", "/Library/SystemExtensions", "/Library/Internet Plug-Ins",
+                       "/Library/QuickLook", "/Library/ScriptingAdditions", "LaunchDaemons", "LaunchAgents", "PrivilegedHelperTools", "/Library/Fonts",
+                       "/Library/Frameworks", "/Library/Extensions", "WibuCm"]
+
+    // MARK: Пакетный поиск
+
+    /// Данные для набора плагинов разом: каталоги обходятся один раз на всех.
+    public func find(for targets: [Plugin]) -> [String: [RelatedItem]] {
+        let ctx = Context(finder: self, extra: [])
+        var out: [String: [RelatedItem]] = [:]
+        for p in targets { out[p.id] = ctx.find(p) }
+        return out
     }
 
-    // MARK: Плагин
-
-    public func find(for plugin: Plugin) -> [RelatedItem] {
-        let name = plugin.name.trimmingCharacters(in: .whitespaces)
-        guard name.count >= 3, plugin.vendor != "Неизвестно" else { return [] }
-        let names = acceptedNames(plugin)
-        let mine = Set(plugin.allPaths)
-        let otherKeys = Set(allPlugins.filter { $0.id != plugin.id }.flatMap { [NameRules.alnum($0.name), NameRules.alnum($0.vendor + $0.name)] })
-            .subtracting([NameRules.alnum(plugin.name), NameRules.alnum(plugin.vendor + plugin.name), ""])
-        var found: [String: String] = [:]
-        func add(_ p: String, _ why: String) { if found[p] == nil { found[p] = why } }
-
-        // 1. Квитанции установщика
-        if let r = receipts {
-            let own = (plugin.ownFiles.isEmpty ? plugin.allPaths : plugin.ownFiles).map { String($0.dropFirst(system.count)) }
-            let products = r.products(owning: own)
-            let keys = Set([NameRules.alnum(plugin.name)] + plugin.ownFiles.flatMap { NameRules.keys(stem($0)) })
-            for p in fromReceipts(r, products: products, names: names, keys: keys) { add(p, "установщик") }
-        }
-
-        // 2. По точному имени
-        for root in vendorRoots {
-            for vd in vendorDirs(in: root, vendor: plugin.vendor) {
-                for p in search(vd, names: names, skip: otherKeys, depth: 0) { add(p, "по имени") }
-            }
-        }
-        let low = name.lowercased()
-        let firstWord = plugin.vendor.split(separator: " ").first.map { NameRules.alnum(String($0)) } ?? ""
-        let tags = ([NameRules.alnum(plugin.vendor), firstWord] + plugin.domains.map(NameRules.alnum)).filter { $0.count >= 3 }
-        for prefs in prefRoots {
-            for x in list(prefs) where x.lowercased().hasSuffix(".plist") && Self.containsWord(x.lowercased(), low)
-                && !x.lowercased().hasPrefix("com.apple.") && tags.contains(where: { NameRules.alnum(x).contains($0) }) {
-                add((prefs as NSString).appendingPathComponent(x), "по имени")
-            }
-        }
-        for apps in appRoots {
-            for d in [apps] + vendorDirs(in: apps, vendor: plugin.vendor) {
-                for x in list(d) where x.lowercased().hasSuffix(".app") && names.contains(stripExt(x).lowercased()) {
-                    add((d as NSString).appendingPathComponent(x), "по имени")
-                }
-            }
-        }
-
-        let res = clean(Array(found.keys), mine: mine, plugin: plugin)
-        return res.map { RelatedItem(path: $0, size: Self.size(of: $0), source: found[$0] ?? "по имени") }
-    }
-
-    /// Пути из пакетов продуктов: существующие, в разрешённых местах, с именем плагина в пути — поднятые до папки с именем.
-    func fromReceipts(_ r: ReceiptIndex, products: Set<String>, names: Set<String>, keys: Set<String>) -> [String] {
-        guard !products.isEmpty else { return [] }
-        let pkgs = r.packages(of: products)
-        let bundles = Set(ReceiptIndex.pluginBundles(in: pkgs))
-        var out = Set<String>()
-        for pkg in pkgs {
-            for raw in pkg.paths {
-                if bundles.contains(raw) || ReceiptIndex.insideBundle(raw) { continue }
-                guard let top = namedAncestor(system + raw, names: names, keys: keys), !out.contains(top), exists(top) else { continue }
-                out.insert(top)
-            }
-        }
-        // Папку не трогаем, если её ставил ещё и пакет другого продукта
-        let foreign = r.packages.filter { !products.contains($0.product) }
-        return out.filter { top in
-            let rawTop = String(top.dropFirst(system.count))
-            return !foreign.contains { $0.paths.contains { $0 == rawTop || $0.hasPrefix(rawTop + "/") } }
-        }.sorted()
-    }
-
-    /// Самый верхний предок пути внутри разрешённой папки, чьё имя совпадает с именем плагина.
-    /// Сама разрешённая папка и папка вендора не возвращаются никогда.
-    func namedAncestor(_ path: String, names: Set<String>, keys: Set<String>) -> String? {
-        guard let root = allowedRoots.filter({ path.hasPrefix($0 + "/") }).max(by: { $0.count < $1.count }) else { return nil }
-        if pluginRoots.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) { return nil }
-        var cur = root
-        for c in path.dropFirst(root.count + 1).split(separator: "/").map(String.init) {
-            cur += "/" + c
-            if Self.matches(c, names: names, keys: keys) { return cur }
-        }
-        return nil
-    }
-
-    /// «Mantra», «Mantra.app», «Mantra v1.0.0.pdf», «iZOzone12AUHook» (по ключу) — да; «Mantras» — нет.
-    static func matches(_ component: String, names: Set<String>, keys: Set<String>) -> Bool {
-        let c = component.lowercased()
-        let base = stripExtStatic(c)
-        if names.contains(base) || names.contains(c) { return true }
-        if keys.contains(NameRules.alnum(base)) { return true }
-        for n in names where !n.isEmpty && base.hasPrefix(n) {
-            let next = base[base.index(base.startIndex, offsetBy: n.count)...].first
-            if let ch = next, !(ch.isLetter || ch.isNumber) { return true }
-        }
-        return false
-    }
-
-    /// Без вложенных дублей, без чужого.
-    func clean(_ paths: [String], mine: Set<String>, plugin: Plugin) -> [String] {
-        let protected = allPlugins.flatMap(\.allPaths).filter { !mine.contains($0) }
-        let longer = otherNames(longerThan: plugin).map(NameRules.alnum)
-        var res: [String] = []
-        for p in Set(paths).sorted(by: { ($0.split(separator: "/").count, $0) < ($1.split(separator: "/").count, $1) }) {
-            if res.contains(where: { p.hasPrefix($0 + "/") }) { continue }
-            if protected.contains(where: { $0 == p || $0.hasPrefix(p + "/") || p.hasPrefix($0 + "/") }) { continue }
-            if mine.contains(p) || pluginRoots.contains(where: { p == $0 || p.hasPrefix($0 + "/") || $0.hasPrefix(p + "/") }) { continue }
-            if allowedRoots.contains(p) { continue }
-            let last = NameRules.alnum((p as NSString).lastPathComponent)
-            if longer.contains(where: { last.contains($0) }) { continue }
-            let comp = NameRules.alnum(stripExt((p as NSString).lastPathComponent))
-            if !comp.isEmpty && family(of: plugin).contains(where: { $0 != comp && $0.hasPrefix(comp) }) { continue }
-            res.append(p)
-        }
-        return res
-    }
+    public func find(for plugin: Plugin) -> [RelatedItem] { find(for: [plugin])[plugin.id] ?? [] }
 
     // MARK: Остатки удалённых плагинов
 
-    /// Продукты из квитанций, у которых все бандлы плагинов уже удалены, а данные с их именем остались.
+    /// Пакеты установщика, все бандлы которых уже удалены (и такого плагина нет в скане), — и данные с их именем.
     public func leftovers() -> [Leftover] {
         guard let r = receipts else { return [] }
-        let installed = Set(allPlugins.flatMap(\.allPaths).map { String($0.dropFirst(system.count)) })
-        let installedKeys = Set(allPlugins.flatMap { p in [NameRules.alnum(p.name)] + p.allPaths.flatMap { NameRules.keys(stem($0)) } })
-        var byProduct: [String: [ReceiptIndex.Package]] = [:]
-        for p in r.packages { byProduct[p.product, default: []].append(p) }
-        var out: [Leftover] = []
-        for (product, pkgs) in byProduct {
-            let bundles = ReceiptIndex.pluginBundles(in: pkgs)
+        let installedPaths = Set(allPlugins.flatMap(\.allPaths).map { String($0.dropFirst(system.count)) })
+        let installedKeys = Set(allPlugins.flatMap { Self.identity(of: $0).keys })
+        // Мёртвые пакеты → группы по имени плагина
+        var groups: [String: (name: String, pkgs: [ReceiptIndex.Package], bundles: [String])] = [:]
+        for pkg in r.packages {
+            let bundles = ReceiptIndex.pluginBundles(in: [pkg]).filter { !(($0 as NSString).lastPathComponent.hasPrefix("WaveShell")) }
             guard !bundles.isEmpty else { continue }
-            // Хоть один бандл на месте или есть в текущем скане — продукт жив
-            if bundles.contains(where: { exists(system + $0) || installed.contains($0) }) { continue }
-            let stems = Set(bundles.map { NameRules.clean(stem($0)) }).filter { !$0.hasPrefix("WaveShell") }
-            guard !stems.isEmpty else { continue }
+            if bundles.contains(where: { exists(system + $0) || installedPaths.contains($0) }) { continue }
+            let stems = bundles.map { NameRules.clean(stem($0)) }
             let keys = Set(stems.flatMap { NameRules.keys($0) })
-            // Плагин с таким именем установлен (например, бандл переложили) — не трогаем
             if !keys.isDisjoint(with: installedKeys) { continue }
-            let names = Set(stems.map { $0.lowercased() })
-            let fake = Plugin(vendor: "", name: stems.min(by: { $0.count < $1.count })!)
-            let kept = clean(fromReceipts(r, products: [product], names: names, keys: keys), mine: [], plugin: fake)
-            guard !kept.isEmpty else { continue }
-            out.append(Leftover(name: fake.name, vendor: vendorGuess(kept[0], product: product),
-                                items: kept.map { RelatedItem(path: $0, size: Self.size(of: $0), source: "установщик") }))
+            let name = stems.min { $0.count < $1.count } ?? pkg.id
+            let gk = NameRules.alnum(name)
+            var g = groups[gk] ?? (name, [], [])
+            g.pkgs.append(pkg); g.bundles += bundles
+            groups[gk] = g
+        }
+        guard !groups.isEmpty else { return [] }
+        // Синтетические «плагины» для остатков: участвуют в разборе владения наравне с установленными
+        var ghosts: [(Plugin, [ReceiptIndex.Package])] = []
+        for (_, g) in groups {
+            let doms = Set(g.pkgs.map { NameRules.domain($0.id) }).filter { !$0.isEmpty }
+            let products = Set(g.pkgs.map(\.product))
+            let siblings = r.packages.filter { products.contains($0.product) }
+            let vendor = ghostVendor(g.pkgs + siblings, domains: doms, name: g.name)
+            var name = g.name
+            let va = NameRules.alnum(vendor)
+            if NameRules.alnum(name).hasPrefix(va), name.count > vendor.count + 1, name.lowercased().hasPrefix(vendor.lowercased() + " ") {
+                name = String(name.dropFirst(vendor.count + 1))  // «FabFilter Pro-C 3» → «Pro-C 3»
+            }
+            var formats: [PluginFormat: [String]] = [:]
+            for b in g.bundles { if let f = PluginFormat.from(extension: (b as NSString).pathExtension) { formats[f, default: []].append(system + b) } }
+            ghosts.append((Plugin(vendor: vendor, name: name, formats: formats, domains: Array(doms)), g.pkgs))
+        }
+        let ctx = Context(finder: self, extra: ghosts)
+        var out: [Leftover] = []
+        for (p, _) in ghosts {
+            let items = ctx.find(p).filter { exists($0.path) }
+            guard !items.isEmpty else { continue }
+            out.append(Leftover(name: p.name, vendor: p.vendor, items: items))
         }
         return out.sorted { ($0.vendor.lowercased(), $0.name.lowercased()) < ($1.vendor.lowercased(), $1.name.lowercased()) }
     }
 
-    func vendorGuess(_ path: String, product: String) -> String {
-        if let root = vendorRoots.first(where: { path.hasPrefix($0 + "/") }) {
-            let rel = path.dropFirst(root.count + 1).split(separator: "/")
-            if rel.count >= 2 { return String(rel[0]) }
+    /// Вендор остатка: «<Вендор>/<Имя>» в путях пакетов (Pulsar/Mu, Neural DSP/Mantra) → известный домен →
+    /// домен с заглавной. Папки плагинов (Avid/Audio/Plug-Ins) не в счёт.
+    func ghostVendor(_ pkgs: [ReceiptIndex.Package], domains: Set<String>, name: String) -> String {
+        let key = NameRules.alnum(name)
+        for pkg in pkgs {
+            for raw in pkg.paths {
+                let x = system + raw
+                if pluginRoots.contains(where: { x.hasPrefix($0 + "/") }) { continue }
+                for (root, _) in vendorRoots where x.hasPrefix(root + "/") {
+                    let c = x.dropFirst(root.count + 1).split(separator: "/").map(String.init)
+                    guard c.count >= 2 else { continue }
+                    let v = NameRules.alnum(c[0]), n = NameRules.alnum(Self.stripExt(c[1]))
+                    if !n.isEmpty, key == n || key == v + n || key.hasSuffix(n) && key.hasPrefix(v) { return c[0] }
+                }
+            }
         }
-        let d = NameRules.domain(product)
-        return Grouper.knownDomains[d] ?? NameRules.capitalize(d)
+        for d in domains.sorted() { if let v = Grouper.knownDomains[d] { return v } }
+        return domains.sorted().first.map(NameRules.capitalize) ?? "Неизвестно"
+    }
+
+    // MARK: Идентичность (A)
+
+    static let formatSegments: Set<String> = ["aax", "au", "vst", "vst2", "vst3", "audiounit", "audiounits", "component", "clap",
+                                              "plugin", "plugins", "aaxplugin", "pkg", "audio-plugins", "effects", "instruments", "fx"]
+    static let hookSuffixes = ["araauhook", "auhook", "aaxhook", "vst3hook", "hook"]
+
+    public static func identity(of p: Plugin) -> PluginIdentity {
+        var keys = Set<String>()
+        // Нелатинское имя («音 Reverb» → «reverb») — ключ имени ненадёжен, не используем
+        let letters = p.name.filter { $0.isLetter || $0.isNumber }.count
+        if Double(NameRules.alnum(p.name).count) >= 0.6 * Double(max(letters, 1)) {
+            keys.insert(NameRules.alnum(p.name)); keys.insert(NameRules.alnum(p.vendor + p.name))
+        }
+        let va = NameRules.alnum(p.vendor)
+        for path in p.allPaths where !PathRules.isWaveShell(path) {
+            var a = NameRules.alnum(NameRules.clean(((path as NSString).lastPathComponent as NSString).deletingPathExtension))
+            for h in hookSuffixes where a.hasSuffix(h) && a.count > h.count + 2 { a = String(a.dropLast(h.count)); break }
+            keys.insert(a)
+            if a.hasPrefix("iz") { keys.insert(String(a.dropFirst(2))) }
+            if !va.isEmpty, a.hasPrefix(va), a.count > va.count + 1 { keys.insert(String(a.dropFirst(va.count))) }
+        }
+        var canon = Set<String>(), domains = Set(p.domains.map { $0.lowercased() })
+        for bid in p.bundleIDs where !bid.contains("WaveShell") {
+            let segs = bid.split(separator: ".").map(String.init)
+            guard segs.count >= 3 else { continue }
+            let dom = segs[1].lowercased()
+            domains.insert(dom)
+            var rest = segs[2...].filter { !formatSegments.contains($0.lowercased()) }
+            if dom == "wavesaudio" { rest = rest.filter { !$0.allSatisfy(\.isNumber) } }
+            rest = rest.map { s in
+                for suf in ["Vst3", "VST3", "Vst", "VST", "AU", "AAX"] where s.hasSuffix(suf) && s.count > suf.count + 2 {
+                    let before = s[s.index(s.endIndex, offsetBy: -suf.count - 1)]
+                    if before.isLowercase { return String(s.dropLast(suf.count)) }
+                }
+                return s
+            }
+            guard !rest.isEmpty else { continue }
+            canon.insert(NameRules.alnum(([segs[0], segs[1]] + rest).joined(separator: ".")))
+            let tok = NameRules.alnum(rest.joined())
+            if tok.count >= 3 { keys.insert(tok) }
+        }
+        keys = keys.filter { $0.count >= 2 }
+        var aliases = Set<String>()
+        if !va.isEmpty { aliases.insert(va) }
+        aliases.insert(NameRules.alnum(p.vendor.replacingOccurrences(of: "(UADx)", with: "")))
+        for d in domains where d.count >= 4 && !genericDomains.contains(d) { aliases.insert(NameRules.alnum(d)) }
+        domains = domains.filter { !genericDomains.contains($0) }
+        return PluginIdentity(keys: keys, canon: canon, domains: domains, vendorAliases: aliases.filter { $0.count >= 3 })
+    }
+
+    // MARK: Владение (C)
+
+    static let ownSuffixes: Set<String> = ["", "presets", "userpresets", "factorypresets", "preset", "libraries", "library",
+        "manual", "usermanual", "userguide", "guide", "readme", "prefs", "preferences", "settings", "stereo", "mono", "s", "m",
+        "ms", "ms2", "data", "content", "resources", "samples", "uninstaller", "uninstall", "authorizations", "authorization",
+        "pref", "license", "exports", "lmprefs", "standalone", "app", "documentation", "docs", "help", "cache", "logs"]
+
+    /// Длина совпавшего ключа (0 — не совпало). Учитывает разделитель после ключа в исходном имени.
+    static func matchLength(_ entry: String, keys: Set<String>, stripExtension: Bool = true, allowShort: Bool = false) -> Int {
+        let base = stripExtension ? stripExt(entry) : entry
+        let a = NameRules.alnum(base)
+        guard !a.isEmpty else { return 0 }
+        var best = 0
+        for k in keys where k.count > best && a.hasPrefix(k) {
+            let rest = String(a.dropFirst(k.count))
+            if rest.isEmpty { best = k.count; continue }
+            guard boundaryAfter(alnumCount: k.count, in: base) else { continue }
+            // Короткие ключи (C1, L2, GEQ) — только внутри папки вендора и после пробела/«(»/«_»
+            if k.count <= 3 {
+                guard allowShort, let ch = charAfter(alnumCount: k.count, in: base), ch == " " || ch == "(" || ch == "_" else { continue }
+                if ownSuffixes.contains(rest) || isVersion(rest) { best = k.count }
+                continue
+            }
+            if ownSuffixes.contains(rest) || isVersion(rest) || versionThenSuffix(rest) { best = k.count }
+        }
+        return best
+    }
+
+    /// После `n` букв/цифр в строке идёт не буква/цифра (или конец).
+    static func boundaryAfter(alnumCount n: Int, in s: String) -> Bool {
+        var count = 0
+        var idx = s.startIndex
+        while idx < s.endIndex {
+            let ch = s[idx]
+            if ch.isASCII && (ch.isLetter || ch.isNumber) {
+                count += 1
+                if count == n {
+                    let next = s.index(after: idx)
+                    guard next < s.endIndex else { return true }
+                    let c = s[next]
+                    return !(c.isASCII && (c.isLetter || c.isNumber))
+                }
+            }
+            idx = s.index(after: idx)
+        }
+        return true
+    }
+
+    static func charAfter(alnumCount n: Int, in s: String) -> Character? {
+        var count = 0
+        var idx = s.startIndex
+        while idx < s.endIndex {
+            let ch = s[idx]
+            if ch.isASCII && (ch.isLetter || ch.isNumber) {
+                count += 1
+                if count == n { let next = s.index(after: idx); return next < s.endIndex ? s[next] : nil }
+            }
+            idx = s.index(after: idx)
+        }
+        return nil
+    }
+
+    /// Имя начинается с ключа плагина на границе слова («C1 comp-gate», «OVox Vocal ReSynthesis») — это его папка.
+    static func startsWithKey(_ entry: String, keys: Set<String>) -> Bool {
+        let base = stripExt(entry)
+        let a = NameRules.alnum(base)
+        return keys.contains { $0.count >= 2 && a.count > $0.count && a.hasPrefix($0) && boundaryAfter(alnumCount: $0.count, in: base) }
+    }
+
+    static func isVersion(_ r: String) -> Bool {
+        var s = Substring(r)
+        if s.first == "v" { s = s.dropFirst() }
+        return !s.isEmpty && s.allSatisfy(\.isNumber)
+    }
+
+    static func versionThenSuffix(_ r: String) -> Bool {
+        var s = Substring(r)
+        if s.first == "v" { s = s.dropFirst() }
+        let digits = s.prefix { $0.isNumber }
+        guard !digits.isEmpty else { return false }
+        return ownSuffixes.contains(String(s.dropFirst(digits.count)))
+    }
+
+    static func stripExt(_ x: String) -> String {
+        let e = (x as NSString).pathExtension
+        // «Pro-C 3.1» — не расширение: только буквенные хвосты без пробелов
+        guard !e.isEmpty, e.count <= 14, e.rangeOfCharacter(from: .letters) != nil, !e.contains(" ") else { return x }
+        return (x as NSString).deletingPathExtension
     }
 
     // MARK: Помощники
 
-    /// Имена (alnum) остающихся плагинов того же вендора — для защиты общих папок семейства.
-    func family(of p: Plugin) -> [String] {
-        allPlugins.filter { $0.vendor == p.vendor && $0.id != p.id && !removing.contains($0.id) }.map { NameRules.alnum($0.name) }
-    }
-
-    /// Имена, которые считаются «точным именем плагина»: «Pro-Q 4» и «FabFilter Pro-Q 4».
-    func acceptedNames(_ p: Plugin) -> Set<String> {
-        [p.name.lowercased(), (p.vendor + " " + p.name).lowercased()]
-    }
-
-    /// Имена других плагинов, которые длиннее и содержат имя этого («ozone 12 bass control» для «ozone 12»).
-    func otherNames(longerThan p: Plugin) -> [String] {
-        let n = p.name.lowercased()
-        return allPlugins.map { $0.name.lowercased() }.filter { $0 != n && $0.count > n.count && $0.contains(n) }
-    }
-
-    func vendorDirs(in root: String, vendor: String) -> [String] {
-        let vk = NameRules.alnum(vendor)
-        guard !vk.isEmpty else { return [] }
-        return list(root).filter { NameRules.alnum($0) == vk }
-            .map { (root as NSString).appendingPathComponent($0) }
-            .filter { isDir($0) }
-    }
-
-    private func search(_ dir: String, names: Set<String>, skip: Set<String>, depth: Int) -> [String] {
-        guard depth < maxDepth else { return [] }
-        var out: [String] = []
-        for x in list(dir) {
-            let p = (dir as NSString).appendingPathComponent(x)
-            if names.contains(stripExt(x).lowercased()) || names.contains(x.lowercased()) {
-                out.append(p)  // совпало — внутрь не идём, берём целиком
-            } else if isDir(p) && !isSymlink(p) && PluginFormat.from(extension: (x as NSString).pathExtension) == nil
-                        && !skip.contains(NameRules.alnum(stripExt(x))) {
-                out += search(p, names: names, skip: skip, depth: depth + 1)
-            }
-        }
-        return out
-    }
-
-    private func list(_ d: String) -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: d)) ?? [] }
-    private func stem(_ p: String) -> String { ((p as NSString).lastPathComponent as NSString).deletingPathExtension }
-    private func stripExt(_ x: String) -> String { Self.stripExtStatic(x) }
-
-    static func stripExtStatic(_ x: String) -> String {
-        let e = (x as NSString).pathExtension
-        // «Pro-C 3.1» не расширение: считаем расширением только буквенные хвосты без пробелов
-        guard !e.isEmpty, e.count <= 12, e.rangeOfCharacter(from: .letters) != nil, !e.contains(" ") else { return x }
-        return (x as NSString).deletingPathExtension
-    }
-
-    private func exists(_ p: String) -> Bool { (try? FileManager.default.attributesOfItem(atPath: p)) != nil }
-
-    private func isDir(_ p: String) -> Bool {
-        var d: ObjCBool = false
-        return FileManager.default.fileExists(atPath: p, isDirectory: &d) && d.boolValue
-    }
-
-    private func isSymlink(_ p: String) -> Bool {
-        (try? FileManager.default.attributesOfItem(atPath: p))?[.type] as? FileAttributeType == .typeSymbolicLink
-    }
+    func exists(_ p: String) -> Bool { (try? FileManager.default.attributesOfItem(atPath: p)) != nil }
+    func stem(_ p: String) -> String { ((p as NSString).lastPathComponent as NSString).deletingPathExtension }
 
     /// Подстрока, ограниченная не-буквами/цифрами: «OTT» есть в «com.xfer.OTT.plist», но не в «com.bottle.plist».
     public static func containsWord(_ hay: String, _ needle: String) -> Bool {

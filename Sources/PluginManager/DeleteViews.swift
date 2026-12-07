@@ -192,7 +192,7 @@ struct RelatedRow: View {
             Text(item.path).font(Theme.monoSmall).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(item.path.hasSuffix(".app") ? "приложение" : item.source)
+            Text(item.note ?? (item.path.hasSuffix(".app") ? "приложение" : item.source))
                 .font(.system(size: 10.5)).foregroundStyle(Theme.muted)
                 .padding(.horizontal, 5).padding(.vertical, 1)
                 .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
@@ -253,7 +253,7 @@ struct LeftoversSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Остатки удалённых плагинов").font(.system(size: 18, weight: .bold))
-                Text("Установщики этих плагинов поставили файлы, которые остались после удаления самих плагинов. Найдено по квитанциям установщика macOS и только с именем плагина в пути. Сними галочку с того, что хочешь оставить.")
+                Text("Самих плагинов уже нет, а их данные остались. Найдено по квитанциям установщика macOS и по имени плагина в папках его вендора. Без галочки — то, что лучше проверить самому (твои пресеты в Документах, общее с другими плагинами).")
                     .font(.system(size: 12.5)).foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -296,6 +296,11 @@ struct LeftoverRow: View {
             Text(item.path).font(Theme.monoSmall).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
+            Text(item.note ?? item.source)
+                .font(.system(size: 10.5)).foregroundStyle(Theme.muted)
+                .padding(.horizontal, 5).padding(.vertical, 1)
+                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
+                .fixedSize()
             IconButton(systemImage: "folder", help: "Показать в Finder") { Finder.reveal(item.path) }
             Text(Fmt.size(item.size)).font(Theme.monoSmall).foregroundStyle(Theme.muted)
         }

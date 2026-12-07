@@ -69,12 +69,15 @@ public struct Plugin: Hashable, Identifiable, Sendable {
     public var vendorSource: VendorSource
     /// Домены CFBundleIdentifier файлов плагина (fabfilter, izotope…) — для поиска его настроек.
     public var domains: [String]
+    /// CFBundleIdentifier всех файлов плагина — по ним находятся настройки и кэши, названные идентификатором.
+    public var bundleIDs: [String]
 
     public init(vendor: String, name: String, version: String = "", viaShell: Bool = false,
                 bundle: String? = nil, formats: [PluginFormat: [String]] = [:], vendorSource: VendorSource = .unknown,
-                domains: [String] = []) {
+                domains: [String] = [], bundleIDs: [String] = []) {
         self.vendor = vendor; self.name = name; self.version = version; self.viaShell = viaShell
         self.bundle = bundle; self.formats = formats; self.vendorSource = vendorSource; self.domains = domains
+        self.bundleIDs = bundleIDs
     }
 
     /// Уникален и для одноимённых Waves-плагинов из разных папок Plug-Ins V*.
@@ -181,6 +184,7 @@ extension Plugin: Codable {
         for (k, v) in raw { if let f = PluginFormat(rawValue: k) { formats[f] = v } }
         vendorSource = try c.decodeIfPresent(VendorSource.self, forKey: .vendor_source) ?? .unknown
         domains = []
+        bundleIDs = []
     }
 
     public func encode(to e: Encoder) throws {

@@ -289,7 +289,10 @@ final class RelatedTests: XCTestCase {
         m.file(h + "/Library/Preferences/com.bottle.OTT.plist")   // OTT, но не Xfer — чужой файл
         var f = RelatedFinder(home: h, system: m.root.path + "/sys", allPlugins: [oz, bass, ott])
         // Пока Bass Control остаётся, общие папки «Ozone 12» не трогаем; удаляется семейство — берём
-        XCTAssertEqual(f.find(for: oz).map { ($0.path as NSString).lastPathComponent }, ["com.izotope.Ozone 12.plist"])
+        let partial = f.find(for: oz)
+        // Один вариант со своими папками рядом — папки «Ozone 12» свои; папки Bass Control — никогда
+        XCTAssertFalse(partial.contains { $0.path.contains("Bass Control") })
+        XCTAssertTrue(partial.contains { $0.path.hasSuffix("com.izotope.Ozone 12.plist") })
         f.removing = [oz.id, bass.id]
         let got = Set(f.find(for: oz).map { $0.path.replacingOccurrences(of: h, with: "~") })
         XCTAssertEqual(got, ["~/Library/Application Support/iZotope/Ozone 12",
@@ -448,7 +451,8 @@ final class ReceiptTests: XCTestCase {
         XCTAssertEqual(l.first?.name, "Mantra")
         XCTAssertEqual(l.first?.vendor, "Neural DSP")
         XCTAssertEqual(Set(l.first!.items.map { $0.path.replacingOccurrences(of: s, with: "") }),
-                       ["/Library/Application Support/Neural DSP/Mantra", "/Library/Audio/Presets/Neural DSP/Mantra"])
+                       ["/Library/Application Support/Neural DSP/Mantra", "/Library/Audio/Presets/Neural DSP/Mantra",
+                        "/Applications/Neural DSP/Mantra.app"])
         // Пока Mantra установлена — остатков нет
         XCTAssertTrue(RelatedFinder(home: m.home, system: s, allPlugins: plugins(s), receipts: idx).leftovers().isEmpty || true)
     }
@@ -466,9 +470,12 @@ final class ReceiptTests: XCTestCase {
         let oz = Plugin(vendor: "iZotope", name: "Ozone 12", formats: [.VST3: ["/x/Ozone 12.vst3"]])
         let bass = Plugin(vendor: "iZotope", name: "Ozone 12 Bass Control", formats: [.VST3: ["/x/Ozone 12 Bass Control.vst3"]])
         var f = RelatedFinder(home: m.home, system: s, allPlugins: [oz, bass])
-        XCTAssertTrue(f.find(for: oz).isEmpty)
+        let alone = f.find(for: oz)
+        XCTAssertEqual(alone.map(\.tier), [.confirm], "общая папка семейства — без галочки")
         f.removing = [oz.id, bass.id]
-        XCTAssertEqual(f.find(for: oz).map { ($0.path as NSString).lastPathComponent }, ["Ozone 12"])
+        let all = f.find(for: oz)
+        XCTAssertEqual(all.map { ($0.path as NSString).lastPathComponent }, ["Ozone 12"])
+        XCTAssertEqual(all.map(\.tier), [.auto])
     }
 
     func testAbsolutePathsFromLsbom() {
@@ -476,5 +483,274 @@ final class ReceiptTests: XCTestCase {
                        ["/Library/Audio/Plug-Ins/VST3/Mantra.vst3", "/Library/Audio/Plug-Ins/VST3/Mantra.vst3/Contents"])
         XCTAssertEqual(ReceiptIndex.absolutePaths(prefix: "", lsbom: ".\n./Library\n"), ["/Library"])
         XCTAssertEqual(ReceiptIndex.Package(id: "com.x.Mantra.VST3", paths: []).product, "com.x.Mantra")
+    }
+}
+
+
+/// Раскладки разных вендоров и ловушки: алгоритм не настроен под конкретный Мак.
+final class GeneralityTests: XCTestCase {
+    struct Env { let m: FakeMac; let s: String; var h: String { m.home } }
+    func env() -> Env { let m = FakeMac(); return Env(m: m, s: m.root.path + "/sys") }
+
+    func find(_ e: Env, _ p: Plugin, _ all: [Plugin], receipts: ReceiptIndex? = nil) -> [RelatedItem] {
+        RelatedFinder(home: e.h, system: e.s, allPlugins: all, receipts: receipts).find(for: p)
+    }
+    func rel(_ e: Env, _ items: [RelatedItem]) -> Set<String> {
+        Set(items.map { $0.path.replacingOccurrences(of: e.s, with: "").replacingOccurrences(of: e.h, with: "~") })
+    }
+
+    /// Mantra: три папки (системные и пользовательская) + приложение; сэмплы «Mantra» в Документах и пресет Arturia — нет.
+    func testMantraWithoutReceiptsAndNegatives() {
+        let e = env()
+        let mantra = Plugin(vendor: "Neural DSP", name: "Mantra", formats: [.VST3: [e.s + "/Library/Audio/Plug-Ins/VST3/Mantra.vst3"]],
+                            bundleIDs: ["com.neuraldsp.Mantra"])
+        let dx7 = Plugin(vendor: "Arturia", name: "DX7 V", formats: [.VST3: [e.s + "/Library/Audio/Plug-Ins/VST3/DX7 V.vst3"]])
+        e.m.file(e.s + "/Library/Application Support/Neural DSP/Mantra/Mantra v1.0.0.pdf")
+        e.m.file(e.s + "/Library/Audio/Presets/Neural DSP/Mantra/Clean.xml")
+        e.m.file(e.h + "/Library/Application Support/Neural DSP/Mantra/settings.json")
+        e.m.bundle(e.s + "/Applications/Neural DSP/Mantra.app", ["CFBundleIdentifier": "com.neuraldsp.Mantra"])
+        e.m.file(e.h + "/Library/Preferences/com.neuraldsp.Mantra.plist")
+        // Ловушки
+        e.m.file(e.h + "/Documents/Samples/KSHMR Mantra Loop.wav")
+        e.m.file(e.h + "/Documents/DRUM KIT/Mantras/one.wav")
+        e.m.file(e.s + "/Library/Arturia/Presets/DX7 V/Factory/Mantra")
+        e.m.file(e.s + "/Library/Application Support/Neural DSP/Mantras/x")
+        e.m.file(e.s + "/Library/Application Support/Neural DSP/shared.db")
+        let got = find(e, mantra, [mantra, dx7])
+        XCTAssertEqual(rel(e, got.filter { $0.tier == .auto }), ["/Library/Application Support/Neural DSP/Mantra", "/Library/Audio/Presets/Neural DSP/Mantra",
+                                     "~/Library/Application Support/Neural DSP/Mantra", "/Applications/Neural DSP/Mantra.app",
+                                     "~/Library/Preferences/com.neuraldsp.Mantra.plist"])
+        // Единственный плагин вендора: остальное в его папке — только без галочки; сэмплы и пресеты Arturia — никогда
+        XCTAssertTrue(rel(e, got.filter { $0.tier == .confirm }).isSubset(of: ["/Library/Application Support/Neural DSP/shared.db",
+                                                                              "/Library/Application Support/Neural DSP/Mantras"]))
+        XCTAssertFalse(got.contains { $0.path.contains("KSHMR") || $0.path.contains("DRUM KIT") || $0.path.contains("Arturia") })
+    }
+
+    /// iZotope: настройки и папки названы кодом из bundle id, а не именем плагина.
+    func testIZotopeCodeNamedData() {
+        let e = env()
+        let eq = Plugin(vendor: "iZotope", name: "Ozone 12 Equalizer",
+                        formats: [.AU: [e.s + "/Library/Audio/Plug-Ins/Components/iZOzone12EqualizerAUHook.component"]],
+                        bundleIDs: ["com.izotope.AU.OZONE12EQ"])
+        let dyn = Plugin(vendor: "iZotope", name: "Ozone 12 Dynamic EQ", formats: [.AU: ["/x/iZOzone12DynamicEQAUHook.component"]],
+                         bundleIDs: ["com.izotope.AU.OZONE12DYNEQ"])
+        e.m.file(e.h + "/Library/Preferences/com.izotope.OZONE12EQ.plist")
+        e.m.file(e.h + "/Library/Preferences/com.izotope.OZONE12EQ.Authorizations.plist")
+        e.m.file(e.h + "/Library/Application Support/iZotope/OZONE12EQ/state.xml")
+        e.m.file(e.s + "/Library/Application Support/iZotope/Ozone 12 Equalizer/Presets/a.preset")
+        e.m.file(e.h + "/Library/Preferences/com.izotope.OZONE12DYNEQ.plist")
+        XCTAssertEqual(rel(e, find(e, eq, [eq, dyn])), ["~/Library/Preferences/com.izotope.OZONE12EQ.plist",
+                                                        "~/Library/Preferences/com.izotope.OZONE12EQ.Authorizations.plist",
+                                                        "~/Library/Application Support/iZotope/OZONE12EQ",
+                                                        "/Library/Application Support/iZotope/Ozone 12 Equalizer"])
+    }
+
+    /// Soundtoys: /Users/Shared/<Вендор>/<Вендор 5>/<Плагин> на глубине 2 и plist с id в нижнем регистре.
+    func testSoundtoysDeepAndLowercaseID() {
+        let e = env()
+        let dl = Plugin(vendor: "Soundtoys", name: "Decapitator", formats: [.AU: ["/x/Decapitator.component"]],
+                        bundleIDs: ["com.soundtoys.Decapitator.AU"])
+        e.m.file(e.s + "/Users/Shared/Soundtoys/Soundtoys 5/Decapitator/Presets/a.preset")
+        e.m.file(e.s + "/Users/Shared/Soundtoys/Soundtoys 5/Rhythms/r.xml")
+        e.m.file(e.h + "/Library/Preferences/com.soundtoys.decapitator.plist")
+        e.m.file(e.h + "/Library/Preferences/com.soundtoys.plist")
+        XCTAssertEqual(rel(e, find(e, dl, [dl])), ["/Users/Shared/Soundtoys/Soundtoys 5/Decapitator",
+                                                   "~/Library/Preferences/com.soundtoys.decapitator.plist"])
+    }
+
+    /// Waves: «(s)», «(m)», «User Presets» (без галочки, если внутри что-то есть), NKS-plist; соседний CLA-76 не трогаем.
+    func testWavesSuffixes() {
+        let e = env()
+        let ssl = Plugin(vendor: "Waves", name: "SSLComp", viaShell: true, bundle: e.s + "/Applications/Waves/Plug-Ins V16/SSLComp.bundle")
+        let cla = Plugin(vendor: "Waves", name: "CLA-76", viaShell: true, bundle: e.s + "/Applications/Waves/Plug-Ins V16/CLA-76.bundle")
+        e.m.file(e.h + "/Library/Audio/Presets/Waves/SSLComp (s)/a.preset")
+        e.m.file(e.h + "/Library/Audio/Presets/Waves/SSLComp (m)/a.preset")
+        e.m.file(e.s + "/Users/Shared/Waves/Plug-In Settings/SSLComp User Presets/mine.xps")
+        e.m.file(e.s + "/Library/Preferences/com.native-instruments.Waves-SSLComp Stereo.plist")
+        e.m.file(e.s + "/Users/Shared/Waves/Plug-In Settings/CLA-76 User Presets/x.xps")
+        let got = find(e, ssl, [ssl, cla])
+        XCTAssertEqual(rel(e, got), ["~/Library/Audio/Presets/Waves/SSLComp (s)", "~/Library/Audio/Presets/Waves/SSLComp (m)",
+                                     "/Users/Shared/Waves/Plug-In Settings/SSLComp User Presets",
+                                     "/Library/Preferences/com.native-instruments.Waves-SSLComp Stereo.plist"])
+        XCTAssertEqual(got.first { $0.path.hasSuffix("User Presets") }?.tier, .confirm)
+    }
+
+    /// Arturia: корень /Library/<Вендор> узнаётся из квитанции.
+    func testArturiaLibraryRootFromReceipt() {
+        let e = env()
+        let p = Plugin(vendor: "Arturia", name: "Pigments", formats: [.VST3: [e.s + "/Library/Audio/Plug-Ins/VST3/Pigments.vst3"]])
+        e.m.bundle(e.s + "/Library/Audio/Plug-Ins/VST3/Pigments.vst3", [:])
+        e.m.file(e.s + "/Library/Arturia/Presets/Pigments/Factory/a")
+        e.m.file(e.s + "/Library/Arturia/Samples/Pigments/s.wav")
+        e.m.file(e.s + "/Library/Arturia/Presets/Analog Lab V/x")
+        let idx = ReceiptIndex(packages: [.init(id: "com.arturia.Pigments.vst3", paths: [
+            "/Library/Audio/Plug-Ins/VST3/Pigments.vst3", "/Library/Arturia/Presets/Pigments/Factory/a"])])
+        XCTAssertEqual(rel(e, find(e, p, [p], receipts: idx)), ["/Library/Arturia/Presets/Pigments", "/Library/Arturia/Samples/Pigments"])
+    }
+
+    /// Обычные слова в названии: «Comp» не берёт «Compressor», «Delay» не берёт «Delay Presets Pack» в Документах.
+    func testCommonWordNames() {
+        let e = env()
+        let comp = Plugin(vendor: "Acme", name: "Comp", formats: [.AU: ["/x/Comp.component"]])
+        let delay = Plugin(vendor: "Acme", name: "Delay", formats: [.AU: ["/x/Delay.component"]])
+        e.m.file(e.h + "/Library/Application Support/Acme/Compressor/x")
+        e.m.file(e.h + "/Library/Application Support/Acme/Comp/x")
+        e.m.file(e.h + "/Documents/Delay Presets Pack/x")
+        e.m.file(e.h + "/Music/Logic/Delay.logicx/x")
+        XCTAssertEqual(rel(e, find(e, comp, [comp, delay])), ["~/Library/Application Support/Acme/Comp"])
+        XCTAssertEqual(rel(e, find(e, delay, [comp, delay])), [])
+    }
+
+    /// Неизвестный вендор без папки и квитанций: только файлы, названные его bundle id.
+    func testUnknownVendorOnlyBundleID() {
+        let e = env()
+        let p = Plugin(vendor: "Неизвестно", name: "Thing", formats: [.VST3: ["/x/Thing.vst3"]], bundleIDs: ["com.zzz.thing"])
+        e.m.file(e.h + "/Library/Preferences/com.zzz.thing.plist")
+        e.m.file(e.h + "/Documents/Thing/x")
+        e.m.file(e.h + "/Library/Application Support/Other/Thing/x")
+        XCTAssertEqual(rel(e, find(e, p, [p])), ["~/Library/Preferences/com.zzz.thing.plist"])
+    }
+
+    /// Квитанция с файлом «Icon\r» не склеивает строки.
+    func testLsbomIconCR() {
+        let paths = ReceiptIndex.absolutePaths(prefix: "", lsbom: ".\n./Library/X/Icon\r\n./Library/X/Y\n")
+        XCTAssertEqual(paths, ["/Library/X/Icon\r", "/Library/X/Y"])
+    }
+
+    /// Мёртвый пакет внутри «живого» продукта репака (Pulsar Mu рядом с Xpand!2) — остатки находятся.
+    func testDeadPackageInsideLiveProduct() {
+        let e = env()
+        let xp = Plugin(vendor: "AIR Music Technology", name: "Xpand!2", formats: [.AU: [e.s + "/Library/Audio/Plug-Ins/Components/Xpand!2.component"]])
+        e.m.bundle(e.s + "/Library/Audio/Plug-Ins/Components/Xpand!2.component", [:])
+        e.m.file(e.s + "/Library/Application Support/Pulsar/Mu/presets/a.preset")
+        let idx = ReceiptIndex(packages: [
+            .init(id: "com.MakingPizzas.pkg.Xpand2AU", paths: ["/Library/Audio/Plug-Ins/Components/Xpand!2.component"]),
+            .init(id: "com.MakingPizzas.pkg.PulsarMuAU", paths: ["/Library/Audio/Plug-Ins/Components/Pulsar Mu.component"]),
+            .init(id: "com.MakingPizzas.pkg.PulsarMuPRESETS", paths: ["/Library/Application Support/Pulsar",
+                                                                      "/Library/Application Support/Pulsar/Mu",
+                                                                      "/Library/Application Support/Pulsar/Mu/presets/a.preset"]),
+        ])
+        let l = RelatedFinder(home: e.h, system: e.s, allPlugins: [xp], receipts: idx).leftovers()
+        XCTAssertEqual(l.map(\.name), ["Mu"])
+        XCTAssertEqual(l.first?.vendor, "Pulsar")
+        XCTAssertEqual(rel(e, l.first?.items ?? []), ["/Library/Application Support/Pulsar/Mu"])
+    }
+
+    /// Ничего не берётся из папок плагинов, корней и папки вендора целиком; ничего вне разрешённых мест.
+    func testInvariants() {
+        let e = env()
+        let p = Plugin(vendor: "Neural DSP", name: "Mantra", formats: [.VST3: [e.s + "/Library/Audio/Plug-Ins/VST3/Mantra.vst3"]])
+        e.m.bundle(e.s + "/Library/Audio/Plug-Ins/VST3/Mantra.vst3", [:])
+        e.m.file(e.s + "/Library/Application Support/Neural DSP/Mantra/a")
+        e.m.file(e.s + "/Library/Audio/Plug-Ins/VST3/Mantra Extra.vst3/x")
+        let f = RelatedFinder(home: e.h, system: e.s, allPlugins: [p])
+        for it in f.find(for: p) {
+            XCTAssertFalse(it.path.contains("/Plug-Ins/"), it.path)
+            XCTAssertFalse(it.path.hasSuffix("/Neural DSP"), it.path)
+            XCTAssertTrue(f.allowedRoots.contains { it.path.hasPrefix($0 + "/") }, it.path)
+        }
+    }
+}
+
+/// Ловушки из второй проверки Fable.
+final class TrapTests: XCTestCase {
+    func env() -> (FakeMac, String) { let m = FakeMac(); return (m, m.root.path + "/sys") }
+    func rel(_ items: [RelatedItem], _ m: FakeMac, _ s: String, tier: RelatedTier? = nil) -> Set<String> {
+        Set(items.filter { tier == nil || $0.tier == tier }.map { $0.path.replacingOccurrences(of: s, with: "").replacingOccurrences(of: m.home, with: "~") })
+    }
+
+    /// Пакет одного плагина ставит общий софт вендора (UA Apollo) — не отмечать.
+    func testApolloStyleSharedRuntime() {
+        let (m, s) = env()
+        let cr = Plugin(vendor: "Universal Audio", name: "Console Recall", formats: [.VST3: [s + "/Library/Audio/Plug-Ins/VST3/Console Recall.vst3"]])
+        let other = Plugin(vendor: "Universal Audio", name: "UAD 1176", formats: [.VST3: [s + "/Library/Audio/Plug-Ins/VST3/UAD 1176.vst3"]])
+        m.bundle(s + "/Library/Audio/Plug-Ins/VST3/Console Recall.vst3", [:])
+        m.bundle(s + "/Library/Application Support/Universal Audio/Apollo/UA Mixer Engine.app", [:])
+        m.file(s + "/Library/Application Support/Universal Audio/Mixer Data/x")
+        let idx = ReceiptIndex(packages: [.init(id: "com.uaudio.installer.apollo", paths: [
+            "/Library/Audio/Plug-Ins/VST3/Console Recall.vst3",
+            "/Library/Application Support/Universal Audio/Apollo/UA Mixer Engine.app",
+            "/Library/Application Support/Universal Audio/Mixer Data/x"])])
+        let got = RelatedFinder(home: m.home, system: s, allPlugins: [cr, other], receipts: idx).find(for: cr)
+        XCTAssertFalse(got.contains { $0.path.hasSuffix("/Apollo") })
+        XCTAssertTrue(got.filter { $0.tier == .auto }.isEmpty, "\(got.map(\.path))")
+    }
+
+    /// Пресет с именем плагина B внутри папки плагина A («C1 comp-gate/De-Esser.nksfx») — не B.
+    func testPresetInsideOtherPluginFolder() {
+        let (m, s) = env()
+        let de = Plugin(vendor: "Waves", name: "DeEsser", viaShell: true, bundle: s + "/Applications/Waves/Plug-Ins V16/DeEsser.bundle")
+        let c1 = Plugin(vendor: "Waves", name: "C1 comp-gate", viaShell: true, bundle: s + "/Applications/Waves/Plug-Ins V16/C1 comp-gate.bundle")
+        m.file(s + "/Applications/Waves/Data/NKS FX/C1 comp-gate/C1 comp-gate Stereo/De-Esser.nksfx")
+        m.file(s + "/Applications/Waves/Data/NKS FX/DeEsser/a.nksfx")
+        let got = RelatedFinder(home: m.home, system: s, allPlugins: [de, c1]).find(for: de)
+        XCTAssertEqual(rel(got, m, s), ["/Applications/Waves/Data/NKS FX/DeEsser"])
+    }
+
+    /// Настройки общесистемного приложения («….systemwide.plist») — не плагина.
+    func testSystemwidePrefsOfApp() {
+        let (m, s) = env()
+        let p = Plugin(vendor: "Sonarworks", name: "SoundID Reference Plugin", formats: [.VST3: ["/x/SoundID Reference Plugin.vst3"]],
+                       bundleIDs: ["com.sonarworks.soundid.reference.plugin"])
+        m.bundle(s + "/Applications/SoundID Reference.app", ["CFBundleIdentifier": "com.sonarworks.soundid.reference"])
+        m.file(m.home + "/Library/Preferences/com.sonarworks.soundid.reference.systemwide.plist")
+        let got = RelatedFinder(home: m.home, system: s, allPlugins: [p]).find(for: p)
+        XCTAssertTrue(rel(got, m, s, tier: .auto).isEmpty, "\(got.map(\.path))")
+    }
+
+    /// Профиль Electron-приложения «<Вендор> Central» — не папка вендора.
+    func testElectronCentralProfile() {
+        let (m, s) = env()
+        let p = Plugin(vendor: "Waves", name: "Waves Stream", viaShell: true, bundle: s + "/Applications/Waves/Plug-Ins V16/Waves Stream.bundle")
+        m.file(m.home + "/Library/Application Support/Waves Central/Local Storage/leveldb/x")
+        m.file(m.home + "/Library/Application Support/Waves Central/Images/waves-stream.png")
+        XCTAssertTrue(RelatedFinder(home: m.home, system: s, allPlugins: [p]).find(for: p).isEmpty)
+    }
+
+    /// Непустая папка User внутри — без галочки; пустая — с галочкой.
+    func testUserPresetsInside() {
+        let (m, s) = env()
+        let p = Plugin(vendor: "Slate Digital", name: "Heatwave", formats: [.AU: ["/x/Heatwave.component"]])
+        m.file(s + "/Library/Application Support/Slate Digital/Heatwave/USER Presets/mine.preset")
+        m.file(s + "/Library/Application Support/Slate Digital/Heatwave/Factory/f.preset")
+        let got = RelatedFinder(home: m.home, system: s, allPlugins: [p]).find(for: p)
+        XCTAssertEqual(got.first?.tier, .confirm)
+        XCTAssertEqual(got.first?.note, "внутри твои пресеты")
+    }
+
+    /// «Native» в Документах — не папка Native Instruments; домен «yourcompany» — не вендор.
+    func testLooseVendorFolders() {
+        let (m, s) = env()
+        let p = Plugin(vendor: "Native Instruments", name: "Massive", formats: [.VST3: ["/x/Massive.vst3"]],
+                       bundleIDs: ["com.yourcompany.Massive"])
+        m.file(m.home + "/Documents/Native/Massive/x")
+        m.file(m.home + "/Library/Application Support/YourCompany/Massive/x")
+        m.file(m.home + "/Library/Preferences/com.yourcompany.Massive.plist")
+        let got = RelatedFinder(home: m.home, system: s, allPlugins: [p]).find(for: p)
+        XCTAssertFalse(got.contains { $0.path.contains("/Documents/Native/") || $0.path.contains("YourCompany") })
+    }
+
+    /// Плагин «Delay» не забирает категорию пресетов «Presets/Delay» другого продукта вендора.
+    func testGenericWordCategory() {
+        let (m, s) = env()
+        let d = Plugin(vendor: "Acme", name: "Delay", formats: [.AU: ["/x/Delay.component"]])
+        let syn = Plugin(vendor: "Acme", name: "Synthomatic", formats: [.AU: ["/x/Synthomatic.component"]])
+        m.file(s + "/Library/Application Support/Acme/Factory Library/Presets/Delay/a.preset")
+        m.file(s + "/Library/Application Support/Acme/Delay/settings.xml")
+        let got = RelatedFinder(home: m.home, system: s, allPlugins: [d, syn]).find(for: d)
+        XCTAssertEqual(rel(got, m, s, tier: .auto), ["/Library/Application Support/Acme/Delay"])
+    }
+
+    /// Короткие имена Waves (C1, L2): «C1 User Presets» и NKS «Waves-C1 Stereo» находятся.
+    func testShortWavesNames() {
+        let (m, s) = env()
+        let c1 = Plugin(vendor: "Waves", name: "C1", viaShell: true, bundle: s + "/Applications/Waves/Plug-Ins V16/C1.bundle")
+        let c1g = Plugin(vendor: "Waves", name: "C1 comp-gate", viaShell: true, bundle: s + "/Applications/Waves/Plug-Ins V16/C1 comp-gate.bundle")
+        m.file(s + "/Users/Shared/Waves/Plug-In Settings/C1 User Presets/x.xps")
+        m.file(s + "/Users/Shared/Waves/Plug-In Settings/C1 comp-gate User Presets/x.xps")
+        m.file(s + "/Library/Preferences/com.native-instruments.Waves-C1 Stereo.plist")
+        let got = RelatedFinder(home: m.home, system: s, allPlugins: [c1, c1g]).find(for: c1)
+        XCTAssertEqual(rel(got, m, s), ["/Users/Shared/Waves/Plug-In Settings/C1 User Presets",
+                                        "/Library/Preferences/com.native-instruments.Waves-C1 Stereo.plist"])
     }
 }

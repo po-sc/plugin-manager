@@ -9,6 +9,15 @@ if args.contains("--report") {
     print(Report.text(Scanner.scan()))
     exit(0)
 }
+if args.contains("--related-all") {
+    let r = Scanner.scan()
+    let found = RelatedFinder(allPlugins: r.plugins, receipts: ReceiptIndex.load()).find(for: r.plugins)
+    for p in r.plugins {
+        print("\(p.vendor) · \(p.name)")
+        for x in found[p.id] ?? [] { print("  \(x.tier == .auto ? "✓" : "?") [\(x.source)] \(x.path)" + (x.note.map { "  — " + $0 } ?? "")) }
+    }
+    exit(0)
+}
 if args.contains("--leftovers") || args.contains("--related") {
     // Только чтение: что приложение предложит удалить
     let r = Scanner.scan()
@@ -17,14 +26,16 @@ if args.contains("--leftovers") || args.contains("--related") {
         let q = args[i + 1].lowercased()
         for p in r.plugins where p.name.lowercased() == q || (p.vendor + " " + p.name).lowercased() == q {
             print("\(p.vendor) · \(p.name)")
-            for x in finder.find(for: p) { print("  [\(x.source)] \(x.path)  \(x.size / 1000) КБ") }
+            for x in finder.find(for: p) {
+                print("  \(x.tier == .auto ? "✓" : "?") [\(x.source)] \(x.path)  \(x.size / 1000) КБ" + (x.note.map { "  — " + $0 } ?? ""))
+            }
         }
     } else {
         let l = finder.leftovers()
         print("Остатки удалённых плагинов: \(l.count)")
         for x in l {
             print("\(x.vendor) · \(x.name)  \(x.size / 1_000_000) МБ")
-            for i in x.items { print("  \(i.path)") }
+            for i in x.items { print("  \(i.tier == .auto ? "✓" : "?") [\(i.source)] \(i.path)" + (i.note.map { "  — " + $0 } ?? "")) }
         }
     }
     exit(0)

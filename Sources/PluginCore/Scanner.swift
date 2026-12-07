@@ -42,8 +42,9 @@ public struct FoundBundle: Hashable, Sendable {
 public struct WavesBundle: Hashable, Sendable {
     public var path: String
     public var version: String
+    public var bundleID: String?
     public var name: String { ((path as NSString).lastPathComponent as NSString).deletingPathExtension }
-    public init(path: String, version: String) { self.path = path; self.version = version }
+    public init(path: String, version: String, bundleID: String? = nil) { self.path = path; self.version = version; self.bundleID = bundleID }
 }
 
 public enum Scanner {
@@ -97,7 +98,8 @@ public enum Scanner {
             guard let items = try? fm.contentsOfDirectory(atPath: d) else { continue }
             for x in items.sorted(by: { $0.localizedStandardCompare($1) == .orderedAscending }) where x.hasSuffix(".bundle") {
                 let p = (d as NSString).appendingPathComponent(x)
-                out.append(WavesBundle(path: p, version: BundleInfo.read(bundle: p).version))
+                let info = BundleInfo.read(bundle: p)
+                out.append(WavesBundle(path: p, version: info.version, bundleID: info.bundleID))
             }
         }
         return out
