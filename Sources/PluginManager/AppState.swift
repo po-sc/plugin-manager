@@ -1,0 +1,372 @@
+import SwiftUI
+import PluginCore
+
+/// Строка плоского списка (вендоры и плагины в одном LazyVStack — быстро даже на тысяче плагинов).
+enum ListRow: Identifiable {
+    case vendor(VendorGroup, visible: [Plugin], open: Bool)
+    case tableHeader(String)
+    case plugin(Plugin, last: Bool)
+    case files(Plugin, last: Bool)
+
+    var id: String {
+        switch self {
+        case .vendor(let v, _, _): return "v:" + v.vendor
+        case .tableHeader(let v): return "h:" + v
+        case .plugin(let p, _): return "p:" + p.id
+        case .files(let p, _): return "f:" + p.id
+        }
+    }
+}
+
+struct DoneMessage: Equatable {
+    var text: String
+    var isError: Bool
+}
+
+struct RelatedGroup: Identifiable {
+    var plugin: Plugin
+    var items: [RelatedItem]
+    var id: String { plugin.id }
+}
+
+struct PendingGroup: Identifiable {
+    var plugin: Plugin
+    var paths: [String]
+    var id: String { plugin.id }
+    var title: String { "\(plugin.vendor) · \(plugin.name)" }
+}
+
+@MainActor
+final class AppState: ObservableObject {
+    // Данные
+    @Published private(set) var result: ScanResult? { didSet { recount() } }
+    @Published private(set) var scanning = false
+    @Published private(set) var formatCounts: [PluginFormat: Int] = [:]
+    private var scanGeneration = 0
+
+    // Фильтры (запоминаются)
+    @Published var query = ""
+    @Published var formatFilter: PluginFormat? { didSet { save() } }
+    @Published var missingVST3 = false { didSet { save() } }
+    @Published var expandedVendors: Set<String> = [] { didSet { save() } }
+    @Published var expandedPlugins: Set<String> = []
+
+    // Выбор и удаление
+    @Published var selection: Set<String> = [] { didSet { selectionChanged() } }
+    @Published private(set) var summary: (whole: [Plugin], partial: [Plugin]) = ([], [])
+    @Published private(set) var sizes: [String: Int64] = [:]
+    @Published var showConfirm = false
+    /// Не запоминается: в каждом подтверждении пресеты выключены, пока их не включат и не увидят.
+    @Published var withRelated = false { didSet { if withRelated { loadRelated() } } }
+    @Published private(set) var related: [String: [RelatedItem]] = [:]
+    @Published private(set) var relatedLoading = false
+    @Published var relatedOff: Set<String> = []
+    @Published private(set) var deleting = false
+    @Published var done: DoneMessage?
+
+    /// Увеличивается по Cmd+F — поле поиска забирает фокус.
+    @Published var focusSearchTick = 0
+
+    private let defaults = UserDefaults.standard
+    private var loadingDefaults = true
+    private var relatedTask: Task<Void, Never>?
+
+    init() {
+        if let f = defaults.string(forKey: "formatFilter") { formatFilter = PluginFormat(rawValue: f) }
+        missingVST3 = defaults.bool(forKey: "missingVST3")
+        expandedVendors = Set(defaults.stringArray(forKey: "expandedVendors") ?? [])
+        loadingDefaults = false
+    }
+
+    private func save() {
+        guard !loadingDefaults else { return }
+        defaults.set(formatFilter?.rawValue, forKey: "formatFilter")
+        defaults.set(missingVST3, forKey: "missingVST3")
+        defaults.set(Array(expandedVendors).sorted(), forKey: "expandedVendors")
+    }
+
+    // MARK: Сканирование
+
+    var canRescan: Bool { !scanning && !deleting && !showConfirm }
+
+    func rescan() {
+        guard canRescan else { return }
+        Task { _ = await scan() }
+    }
+
+    /// Сканирование с номером: результат устаревшего скана не перезапишет свежий.
+    private func scan() async -> ScanResult {
+        scanGeneration += 1
+        let gen = scanGeneration
+        scanning = true
+        let r = await Task.detached(priority: .userInitiated) { Scanner.scan() }.value
+        if gen == scanGeneration {
+            apply(r)
+            scanning = false
+        }
+        return r
+    }
+
+    /// Новый результат: выбор и кэши чистятся от путей, которых больше нет.
+    private func apply(_ r: ScanResult) {
+        relatedTask?.cancel()
+        relatedLoading = false
+        result = r
+        sizes = [:]
+        related = [:]
+        let known = Set(r.plugins.flatMap(\.ownFiles))
+        let keep = selection.intersection(known)
+        if keep != selection { selection = keep } else { selectionChanged() }
+        relatedOff = []
+    }
+
+    private func recount() {
+        var c: [PluginFormat: Int] = [:]
+        for p in result?.plugins ?? [] { for f in PluginFormat.allCases where p.isActive(f) { c[f, default: 0] += 1 } }
+        formatCounts = c
+    }
+
+    // MARK: Производные данные
+
+    var vendors: [VendorGroup] { result?.vendors ?? [] }
+    var totalPlugins: Int { result?.pluginCount ?? 0 }
+    func count(_ f: PluginFormat) -> Int { formatCounts[f] ?? 0 }
+    var hasFilters: Bool { formatFilter != nil || missingVST3 || !query.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    func resetFilters() { formatFilter = nil; missingVST3 = false; query = "" }
+
+    /// Вендоры после фильтров: (вендор, видимые плагины, совпал ли вендор с поиском).
+    /// Поиск по словам: «fabfilter pro-q» находит FabFilter → Pro-Q 4.
+    var filtered: [(VendorGroup, [Plugin], Bool)] {
+        let words = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+        return vendors.compactMap { v in
+            let vl = v.vendor.lowercased()
+            let vm = !words.isEmpty && words.allSatisfy { vl.contains($0) }
+            let ps = v.plugins.filter { p in
+                let hay = vl + " " + p.name.lowercased()
+                return (words.isEmpty || vm || words.allSatisfy { hay.contains($0) })
+                    && (formatFilter.map { p.has($0) } ?? true)
+                    && (!missingVST3 || !p.has(.VST3))
+            }
+            return ps.isEmpty ? nil : (v, ps, vm)
+        }
+    }
+
+    var rows: [ListRow] {
+        let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
+        var out: [ListRow] = []
+        for (v, ps, vendorMatched) in filtered {
+            let open = expandedVendors.contains(v.vendor) || (searching && !vendorMatched)
+            out.append(.vendor(v, visible: ps, open: open))
+            guard open else { continue }
+            out.append(.tableHeader(v.vendor))
+            for (i, p) in ps.enumerated() {
+                let last = i == ps.count - 1
+                let filesOpen = expandedPlugins.contains(p.id)
+                out.append(.plugin(p, last: last && !filesOpen))
+                if filesOpen { out.append(.files(p, last: last)) }
+            }
+        }
+        return out
+    }
+
+    var shownCount: Int { filtered.reduce(0) { $0 + $1.1.count } }
+
+    // MARK: Раскрытие
+
+    func toggleVendor(_ v: String) {
+        if expandedVendors.contains(v) { expandedVendors.remove(v) } else { expandedVendors.insert(v) }
+    }
+    func togglePlugin(_ id: String) {
+        if expandedPlugins.contains(id) { expandedPlugins.remove(id) } else { expandedPlugins.insert(id) }
+    }
+    func expandAll() { expandedVendors = Set(filtered.map(\.0.vendor)) }
+    func collapseAll() { expandedVendors = []; expandedPlugins = [] }
+
+    // MARK: Выбор
+
+    enum Tri { case none, some, all }
+
+    func state(of files: [String]) -> Tri {
+        guard !files.isEmpty else { return .none }
+        let n = files.filter(selection.contains).count
+        return n == 0 ? .none : (n == files.count ? .all : .some)
+    }
+
+    func setSelected(_ files: [String], _ on: Bool) {
+        guard !deleting else { return }
+        var s = selection
+        if on { s.formUnion(files) } else { s.subtract(files) }
+        selection = s
+    }
+
+    func toggle(_ files: [String]) { setSelected(files, state(of: files) != .all) }
+
+    func clearSelection() { selection = []; relatedOff = [] }
+
+    var selectionTitle: String {
+        let (w, p) = summary
+        var parts: [String] = []
+        if !w.isEmpty { parts.append(Fmt.n(w.count, "плагин", "плагина", "плагинов")) }
+        if !p.isEmpty { parts.append("отдельные форматы у " + Fmt.n(p.count, "плагина", "плагинов", "плагинов")) }
+        return "Выбрано: " + parts.joined(separator: " и ")
+    }
+
+    /// Размер выбранного, nil — ещё считается.
+    var selectedSize: Int64? {
+        var t: Int64 = 0
+        for p in selection { guard let s = sizes[p] else { return nil }; t += s }
+        return t
+    }
+
+    func size(of path: String) -> Int64? { sizes[path] }
+
+    private func selectionChanged() {
+        if !selection.isEmpty, done?.isError == false { done = nil }
+        // Кто выбран целиком, а у кого отдельные файлы — один проход на изменение выбора
+        var whole: [Plugin] = [], partial: [Plugin] = []
+        if !selection.isEmpty {
+            for p in vendors.flatMap(\.plugins) {
+                let f = p.ownFiles
+                guard !f.isEmpty else { continue }
+                let n = f.filter(selection.contains).count
+                if n == f.count { whole.append(p) } else if n > 0 { partial.append(p) }
+            }
+        }
+        summary = (whole, partial)
+        if selection.isEmpty && showConfirm { showConfirm = false }
+
+        let need = selection.filter { sizes[$0] == nil }
+        if !need.isEmpty {
+            Task {
+                let computed = await Task.detached(priority: .utility) {
+                    Dictionary(uniqueKeysWithValues: need.map { ($0, RelatedFinder.size(of: $0)) })
+                }.value
+                sizes.merge(computed) { a, _ in a }
+            }
+        }
+        if withRelated { loadRelated() }
+    }
+
+    // MARK: Пресеты и настройки
+
+    func openConfirm() {
+        guard !selection.isEmpty, !deleting else { return }
+        done = nil
+        withRelated = false
+        relatedOff = []
+        showConfirm = true
+    }
+
+    func loadRelated() {
+        let whole = summary.whole.filter { related[$0.id] == nil }
+        guard !whole.isEmpty else { return }
+        let all = vendors.flatMap(\.plugins)
+        let gen = scanGeneration
+        relatedLoading = true
+        relatedTask?.cancel()
+        relatedTask = Task {
+            let found = await Task.detached(priority: .userInitiated) { () -> [String: [RelatedItem]] in
+                let finder = RelatedFinder(allPlugins: all)
+                var out: [String: [RelatedItem]] = [:]
+                for p in whole {
+                    if Task.isCancelled { break }
+                    out[p.id] = finder.find(for: p)
+                }
+                return out
+            }.value
+            guard !Task.isCancelled, gen == scanGeneration else { return }
+            related.merge(found) { _, b in b }
+            relatedLoading = false
+        }
+    }
+
+    /// Связанные файлы выбранных целиком плагинов (без уже выбранных путей и без дублей).
+    var relatedGroups: [RelatedGroup] {
+        var seen = Set<String>()
+        return summary.whole.compactMap { p in
+            let rs = (related[p.id] ?? []).filter { !selection.contains($0.path) && seen.insert($0.path).inserted }
+            return rs.isEmpty ? nil : RelatedGroup(plugin: p, items: rs)
+        }
+    }
+
+    var relatedChosen: [RelatedItem] {
+        guard withRelated else { return [] }
+        let chosen = relatedGroups.flatMap(\.items).filter { !relatedOff.contains($0.path) }
+        // Если отмечена папка, вложенные в неё пути отдельно не нужны
+        return chosen.filter { r in !chosen.contains { r.path.hasPrefix($0.path + "/") } }
+    }
+
+    /// Строка связанного файла неактивна, если отмечена папка, в которой он лежит.
+    func coveredByParent(_ path: String) -> Bool {
+        relatedGroups.flatMap(\.items).contains { path.hasPrefix($0.path + "/") && !relatedOff.contains($0.path) }
+    }
+
+    // MARK: Удаление
+
+    /// Что уйдёт в Корзину: по плагинам, ровно то, что показано в подтверждении.
+    var pendingGroups: [PendingGroup] {
+        (summary.whole + summary.partial).map { p in PendingGroup(plugin: p, paths: p.ownFiles.filter(selection.contains)) }
+            .filter { !$0.paths.isEmpty }
+    }
+
+    func trash(pluginPaths: [String], relatedPaths: [String]) {
+        guard !deleting, let r = result, !pluginPaths.isEmpty else { return }
+        // Только пути из текущего скана и найденные связанные файлы — ничего другого.
+        let pluginFiles = Set(r.plugins.flatMap(\.ownFiles))
+        let relatedFiles = Set(related.values.flatMap { $0.map(\.path) })
+        let plug = pluginPaths.filter(pluginFiles.contains)
+        let rel = relatedPaths.filter { relatedFiles.contains($0) && !pluginFiles.contains($0) }
+        let (whole, partial) = summary
+        deleting = true
+        showConfirm = false
+        Task {
+            let outcome = await Trasher.trash(plugin: plug, related: rel)
+            let fresh = await scan()
+            deleting = false
+            let freshIDs = Set(fresh.plugins.map(\.id))
+            let goneWhole = whole.filter { !freshIDs.contains($0.id) }.count
+            let partialDone = partial.filter { p in !p.ownFiles.filter(plug.contains).contains(where: outcome.failed.contains) }.count
+            let known = Set(fresh.plugins.flatMap(\.ownFiles))
+            selection = Set(outcome.failed.filter(known.contains))
+            relatedOff = []
+            if outcome.failed.isEmpty {
+                var parts: [String] = []
+                if goneWhole > 0 { parts.append(Fmt.n(goneWhole, "плагин", "плагина", "плагинов")) }
+                if partialDone > 0 { parts.append("отдельные форматы у " + Fmt.n(partialDone, "плагина", "плагинов", "плагинов")) }
+                var t = "Готово: " + (parts.isEmpty ? "файлы" : parts.joined(separator: " и ")) + " в Корзине"
+                if !rel.isEmpty { t += " вместе с пресетами и настройками" }
+                t += ". Перезапусти DAW, чтобы она перестала их видеть."
+                if let f = outcome.adminFolderName { t += " Системные файлы — в Корзине, в папке «\(f)»." }
+                if !outcome.keptRelated.isEmpty { t += " Пресеты не тронуты." }
+                done = DoneMessage(text: t, isError: false)
+            } else {
+                let n = outcome.failed.count
+                var t: String
+                if outcome.cancelled && outcome.trashed.isEmpty {
+                    t = "Ввод пароля отменён — ничего не удалено, выбор сохранён."
+                } else {
+                    t = "Не всё удалилось: \(Fmt.n(n, "файл", "файла", "файлов")) \(Fmt.plural(n, "остался", "остались", "осталось")) на месте (они снова выбраны). "
+                    if outcome.cancelled { t += "Ввод пароля отменён." } else if let e = outcome.error { t += "Причина: \(e)" }
+                    if !outcome.keptRelated.isEmpty { t += " Пресеты и настройки не тронуты, раз плагин удалился не полностью." }
+                }
+                done = DoneMessage(text: t, isError: true)
+            }
+        }
+    }
+
+    // MARK: Экспорт
+
+    func exportCSV() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "Плагины на Mac.csv"
+        panel.allowedContentTypes = [.commaSeparatedText]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try CSVExport.csv(vendors).write(to: url, atomically: true, encoding: .utf8)
+            done = DoneMessage(text: "Список сохранён: \(url.lastPathComponent)", isError: false)
+        } catch {
+            done = DoneMessage(text: "Не получилось сохранить CSV: \(error.localizedDescription)", isError: true)
+        }
+    }
+}

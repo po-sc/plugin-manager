@@ -1,0 +1,119 @@
+import Foundation
+import AppKit
+import PluginCore
+
+struct TrashOutcome {
+    var trashed: [String] = []
+    var failed: [String] = []
+    /// Пресеты и настройки, которые не трогали, потому что сам плагин удалился не полностью.
+    var keptRelated: [String] = []
+    var cancelled = false
+    var error: String?
+    var adminFolder: String?
+    var adminFolderName: String? { adminFolder.map { ($0 as NSString).lastPathComponent } }
+}
+
+/// Удаление в Корзину.
+///
+/// Порядок выбран так, чтобы отмена пароля ничего не ломала:
+/// 1. файлы плагинов, которые нельзя удалить без прав, — одним запросом пароля администратора;
+///    если пароль отменён — дальше ничего не делается вообще;
+/// 2. остальные файлы плагинов — обычной Корзиной (`FileManager.trashItem`);
+/// 3. пресеты и настройки — только если все файлы плагинов ушли.
+enum Trasher {
+    static func trash(plugin pluginPaths: [String], related: [String]) async -> TrashOutcome {
+        var out = TrashOutcome()
+        let fm = FileManager.default
+        let exists: @Sendable (String) -> Bool = { (try? FileManager.default.attributesOfItem(atPath: $0)) != nil }
+
+        // 1. Системные файлы — сначала, одним запросом пароля
+        var needAdmin = pluginPaths.filter { exists($0) && !fm.isDeletableFile(atPath: $0) }
+        if !needAdmin.isEmpty {
+            switch await runAdmin(needAdmin) {
+            case .ok(let folder): out.adminFolder = folder
+            case .cancelled:
+                out.cancelled = true
+                out.failed = (pluginPaths + related).filter(exists)
+                return out
+            case .failed(let msg, let folder): out.error = msg; out.adminFolder = folder
+            }
+        }
+
+        // 2. Обычная Корзина
+        let rest = pluginPaths.filter { exists($0) && !needAdmin.contains($0) }
+        let denied = await trashItems(rest)
+        if !denied.isEmpty {
+            // Права оказались строже, чем показал isDeletableFile — второй (редкий) запрос пароля
+            needAdmin = denied
+            switch await runAdmin(denied) {
+            case .ok(let folder): out.adminFolder = out.adminFolder ?? folder
+            case .cancelled: out.cancelled = true
+            case .failed(let msg, _): out.error = msg
+            }
+        }
+
+        // 3. Пресеты и настройки — только когда плагины ушли целиком
+        if pluginPaths.allSatisfy({ !exists($0) }) {
+            _ = await trashItems(related.filter(exists))
+        } else {
+            out.keptRelated = related.filter(exists)
+        }
+
+        for p in pluginPaths + related {
+            if out.keptRelated.contains(p) { continue }
+            if exists(p) { out.failed.append(p) } else { out.trashed.append(p) }
+        }
+        return out
+    }
+
+    /// trashItem для каждого пути; возвращает пути, которым не хватило прав (их можно добить паролем).
+    private static func trashItems(_ paths: [String]) async -> [String] {
+        await Task.detached(priority: .userInitiated) {
+            var denied: [String] = []
+            for p in paths {
+                do {
+                    try FileManager.default.trashItem(at: URL(fileURLWithPath: p), resultingItemURL: nil)
+                } catch {
+                    if isPermissionError(error) { denied.append(p) }
+                }
+            }
+            return denied
+        }.value
+    }
+
+    static func isPermissionError(_ error: Error) -> Bool {
+        let e = error as NSError
+        if e.domain == NSCocoaErrorDomain && [NSFileWriteNoPermissionError, NSFileReadNoPermissionError].contains(e.code) { return true }
+        if e.domain == NSPOSIXErrorDomain && [Int(EACCES), Int(EPERM)].contains(e.code) { return true }
+        if let u = e.userInfo[NSUnderlyingErrorKey] as? Error { return isPermissionError(u) }
+        return false
+    }
+
+    enum AdminResult { case ok(String), cancelled, failed(String, String?) }
+
+    /// `do shell script … with administrator privileges`: mv в ~/.Trash/Plugin Manager <дата>/ + chown пользователю.
+    @MainActor
+    static func runAdmin(_ paths: [String]) -> AdminResult {
+        let folder = NSHomeDirectory() + "/.Trash/" + AdminTrash.folderName()
+        let cmd = AdminTrash.shellCommand(paths: paths, trashFolder: folder, owner: NSUserName())
+        guard let script = NSAppleScript(source: AdminTrash.appleScript(shellCommand: cmd)) else {
+            return .failed("не удалось подготовить AppleScript", nil)
+        }
+        var err: NSDictionary?
+        script.executeAndReturnError(&err)
+        let made = FileManager.default.fileExists(atPath: folder) ? folder : nil
+        guard let e = err else { return .ok(folder) }
+        if (e[NSAppleScript.errorNumber] as? Int) == -128 { return .cancelled }
+        return .failed((e[NSAppleScript.errorMessage] as? String) ?? "ошибка AppleScript", made)
+    }
+}
+
+enum Finder {
+    static func reveal(_ path: String) {
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    }
+    static func copy(_ s: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(s, forType: .string)
+    }
+}

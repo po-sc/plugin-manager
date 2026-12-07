@@ -1,0 +1,261 @@
+[
+ {
+  "vendor": "FabFilter",
+  "plugins": [
+   {
+    "name": "Pro-C 3",
+    "version": "3.02",
+    "formats": {
+     "AU": [
+      "/Library/Audio/Plug-Ins/Components/FabFilter Pro-C 3.component"
+     ],
+     "VST3": [
+      "/Library/Audio/Plug-Ins/VST3/FabFilter Pro-C 3.vst3"
+     ],
+     "VST2": [
+      "/Library/Audio/Plug-Ins/VST/FabFilter Pro-C 3.vst"
+     ],
+     "CLAP": [
+      "/Library/Audio/Plug-Ins/CLAP/FabFilter Pro-C 3.clap"
+     ],
+     "AAX": [
+      "/Library/Application Support/Avid/Audio/Plug-Ins/FabFilter Pro-C 3.aaxplugin"
+     ]
+    },
+    "via_shell": false,
+    "bundle": null
+   },
+   {
+    "name": "Pro-DS",
+    "version": "1.32",
+    "formats": {
+     "AU": [
+      "/Library/Audio/Plug-Ins/Components/FabFilter Pro-DS.component"
+     ],
+     "VST3": [
+      "/Library/Audio/Plug-Ins/VST3/FabFilter Pro-DS.vst3"
+     ],
+     "VST2": [
+      "/Library/Audio/Plug-Ins/VST/FabFilter Pro-DS (Mono).vst",
+      "/Library/Audio/Plug-Ins/VST/FabFilter Pro-DS.vst"
+     ],
+     "CLAP": [
+      "/Library/Audio/Plug-Ins/CLAP/FabFilter Pro-DS.clap"
+     ],
+     "AAX": [
+      "/Library/Application Support/Avid/Audio/Plug-Ins/FabFilter Pro-DS.aaxplugin"
+     ]
+    },
+    "via_shell": false,
+    "bundle": null
+   }
+  ]
+ },
+ {
+  "vendor": "iZotope",
+  "plugins": [
+   {
+    "name": "Ozone 12",
+    "version": "12.0.2",
+    "formats": {
+     "AU": [
+      "/Library/Audio/Plug-Ins/Components/iZOzone12AUHook.component"
+     ],
+     "VST3": [
+      "/Library/Audio/Plug-Ins/VST3/Ozone 12.vst3"
+     ],
+     "AAX": [
+      "/Library/Application Support/Avid/Audio/Plug-Ins/iZOzone12AAXHook.aaxplugin"
+     ]
+    },
+    "via_shell": false,
+    "bundle": null
+   },
+   {
+    "name": "Ozone 12 Bass Control",
+    "version": "12.0.2",
+    "formats": {
+     "AU": [
+      "/Library/Audio/Plug-Ins/Components/iZOzone12BassControlAUHook.component"
+     ],
+     "VST3": [
+      "/Library/Audio/Plug-Ins/VST3/Ozone 12 Bass Control.vst3"
+     ],
+     "AAX": [
+      "/Library/Application Support/Avid/Audio/Plug-Ins/iZOzone12BassControlAAXHook.aaxplugin"
+     ]
+    },
+    "via_shell": false,
+    "bundle": null
+   },
+   {
+    "name": "Ozone 12 Clarity",
+    "version": "12.0.2",
+    "formats": {
+     "AU": [
+      "/Library/Audio/Plug-Ins/Components/iZOzone12ClarityAUHook.component"
+     ],
+     "VST3": [
+      "/Library/Audio/Plug-Ins/VST3/Ozone 12 Clarity.vst3"
+     ],
+     "AAX": [
+      "/Library/Application Support/Avid/Audio/Plug-Ins/iZOzone12ClarityAAXHook.aaxplugin"
+     ]
+    },
+    "via_shell": false,
+    "bundle": null
+   }
+  ]
+ },
+ {
+  "vendor": "Nuro Audio",
+  "plugins": [
+   {
+    "name": "Xvox Comp",
+    "version": "1.0.6",
+    "formats": {
+     "AU": [
+      "/Library/Audio/Plug-Ins/Components/Xvox Comp.component"
+     ],
+     "VST3": [
+      "/Library/Audio/Plug-Ins/VST3/Xvox Comp.vst3"
+     ],
+     "AAX": [
+      "/Library/Application Support/Avid/Audio/Plug-Ins (Unused)/Xvox Comp.aaxplugin"
+     ]
+    },
+    "via_shell": false,
+    "bundle": null
+   }
+  ]
+ },
+ {
+  "vendor": "Universal Audio",
+  "plugins": [
+   {
+    "name": "Console Recall",
+    "version": "11.9.0",
+    "formats": {
+     "AU": [
+      "/Library/Audio/Plug-Ins/Components/Console Recall.component"
+     ],
+     "VST3": [
+      "/Library/Audio/Plug-Ins/VST3/Universal Audio/UAD Console/Console Recall.vst3"
+     ],
+     "VST2": [
+      "/Library/Audio/Plug-Ins/VST/Universal Audio/UAD Console/Console Recall.vst"
+     ],
+     "AAX": [
+      "/Library/Application Support/Avid/Audio/Plug-Ins/Universal Audio/Console Recall.aaxplugin"
+     ]
+    },
+    "via_shell": false,
+    "bundle": null
+   },
+   {
+    "name": "UAD 4K Buss Compressor",
+    "version": "11.8.0",
+    "formats": {
+     "AU": [
+      "/Library/Audio/Plug-Ins/Components/UAD 4K Buss Compressor.component"
+     ],
+     "VST3": [
+      "/Library/Audio/Plug-Ins/VST3/Universal Audio/UAD Unused/UAD 4K Buss Compressor.vst3"
+     ],
+     "VST2": [
+      "/Library/Audio/Plug-Ins/VST/Universal Audio/UAD Mono/UAD 4K Buss Compressor(m).vst",
+      "/Library/Audio/Plug-Ins/VST/Universal Audio/UAD Unused/UAD 4K Buss Compressor.vst"
+     ],
+     "AAX": [
+      "/Library/Application Support/Avid/Audio/Plug-Ins/Universal Audio/UAD 4K Buss Compressor.aaxplugin"
+     ]
+    },
+    "via_shell": false,
+    "bundle": null
+   }
+  ]
+ },
+ {
+  "vendor": "Waves",
+  "plugins": [
+   {
+    "name": "Abbey Road Chambers",
+    "version": "16.7.33",
+    "via_shell": true,
+    "bundle": "/Applications/Waves/Plug-Ins V16/Abbey Road Chambers.bundle",
+    "formats": {
+     "AU": [
+      "/Library/Audio/Plug-Ins/Components/WaveShell1-AU 16.7.component"
+     ],
+     "VST3": [
+      "/Library/Audio/Plug-Ins/VST3/WaveShell1-VST3 16.7.vst3",
+      "/Library/Audio/Plug-Ins/VST3/WaveShell1-VST3-ARA 16.7.vst3"
+     ],
+     "AAX": [
+      "/Library/Application Support/Avid/Audio/Plug-Ins/WaveShell1-AAX 16.7.aaxplugin"
+     ]
+    }
+   },
+   {
+    "name": "Abbey Road RS124",
+    "version": "16.7.33",
+    "via_shell": true,
+    "bundle": "/Applications/Waves/Plug-Ins V16/Abbey Road RS124.bundle",
+    "formats": {
+     "AU": [
+      "/Library/Audio/Plug-Ins/Components/WaveShell1-AU 16.7.component"
+     ],
+     "VST3": [
+      "/Library/Audio/Plug-Ins/VST3/WaveShell1-VST3 16.7.vst3",
+      "/Library/Audio/Plug-Ins/VST3/WaveShell1-VST3-ARA 16.7.vst3"
+     ],
+     "AAX": [
+      "/Library/Application Support/Avid/Audio/Plug-Ins/WaveShell1-AAX 16.7.aaxplugin"
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "vendor": "Xfer Records",
+  "plugins": [
+   {
+    "name": "OTT",
+    "version": "1.3.7",
+    "formats": {
+     "AU": [
+      "/Library/Audio/Plug-Ins/Components/OTT.component"
+     ],
+     "VST3": [
+      "/Library/Audio/Plug-Ins/VST3/OTT.vst3"
+     ],
+     "VST2": [
+      "/Library/Audio/Plug-Ins/VST/OTT.vst"
+     ],
+     "AAX": [
+      "/Library/Application Support/Avid/Audio/Plug-Ins/OTT.aaxplugin"
+     ]
+    },
+    "via_shell": false,
+    "bundle": null
+   },
+   {
+    "name": "Serum 2",
+    "version": "2.0.20",
+    "formats": {
+     "AU": [
+      "/Library/Audio/Plug-Ins/Components/Serum2.component"
+     ],
+     "VST3": [
+      "/Library/Audio/Plug-Ins/VST3/Serum2.vst3"
+     ],
+     "AAX": [
+      "/Library/Application Support/Avid/Audio/Plug-Ins (Unused)/Serum2.aaxplugin"
+     ]
+    },
+    "via_shell": false,
+    "bundle": null
+   }
+  ]
+ }
+]
