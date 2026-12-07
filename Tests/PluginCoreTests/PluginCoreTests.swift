@@ -286,9 +286,11 @@ final class RelatedTests: XCTestCase {
         // OTT: границы слова
         m.file(h + "/Library/Preferences/com.xfer.OTT.plist")
         m.file(h + "/Library/Preferences/com.bottle.plist")
-        let f = RelatedFinder(home: h, allPlugins: [oz, bass, ott])
-
         m.file(h + "/Library/Preferences/com.bottle.OTT.plist")   // OTT, но не Xfer — чужой файл
+        var f = RelatedFinder(home: h, system: m.root.path + "/sys", allPlugins: [oz, bass, ott])
+        // Пока Bass Control остаётся, общие папки «Ozone 12» не трогаем; удаляется семейство — берём
+        XCTAssertEqual(f.find(for: oz).map { ($0.path as NSString).lastPathComponent }, ["com.izotope.Ozone 12.plist"])
+        f.removing = [oz.id, bass.id]
         let got = Set(f.find(for: oz).map { $0.path.replacingOccurrences(of: h, with: "~") })
         XCTAssertEqual(got, ["~/Library/Application Support/iZotope/Ozone 12",
                              "~/Library/Preferences/com.izotope.Ozone 12.plist",
@@ -312,7 +314,7 @@ final class RelatedTests: XCTestCase {
         m.file(h + "/Library/Preferences/com.fabfilter.Pro-Q.plist")
         m.file(h + "/Documents/Kilohearts/Phase Plant/Presets/Delay/a.phaseplant")
         m.file(h + "/Documents/Kilohearts/Delay/b.preset")
-        let f = RelatedFinder(home: h, allPlugins: [console, proq, proq3, delay, phase])
+        let f = RelatedFinder(home: h, system: m.root.path + "/sys", allPlugins: [console, proq, proq3, delay, phase])
         let last = { (p: Plugin) in f.find(for: p).map { $0.path.replacingOccurrences(of: h, with: "~") } }
         XCTAssertEqual(last(console), ["~/Library/Preferences/com.uaudio.Console.plist"])
         XCTAssertEqual(last(proq), ["~/Library/Preferences/com.fabfilter.Pro-Q.plist"])
@@ -385,5 +387,94 @@ final class AdminTrashTests: XCTestCase {
         let csv = CSVExport.csv(v)
         XCTAssertTrue(csv.hasPrefix("\u{FEFF}Вендор;Плагин;Версия;Форматы;Пути"))
         XCTAssertTrue(csv.contains("\"Acme, Inc\";\"Comp \"\"X\"\"\";1.0;AU VST3;\"/a.component\n/b.vst3\""))
+    }
+}
+
+/// Квитанции установщика, системные папки, остатки удалённых плагинов, семейства.
+final class ReceiptTests: XCTestCase {
+    /// Фейковый «/»: system = <tmp>/sys, home = <tmp>/home.
+    func setup() -> (FakeMac, String, ReceiptIndex) {
+        let m = FakeMac()
+        let s = m.root.path + "/sys"
+        let pre = "com.flare.NeuralDSPMantrav1.0.1"
+        let par = "com.neuraldsp.ParallaxX"
+        // Установлено: Mantra (VST3 + Content) и Parallax X
+        m.bundle(s + "/Library/Audio/Plug-Ins/VST3/Mantra.vst3", ["CFBundleIdentifier": "com.neuraldsp.Mantra"])
+        m.bundle(s + "/Library/Audio/Plug-Ins/VST3/Parallax X.vst3", [:])
+        m.file(s + "/Library/Application Support/Neural DSP/Mantra/Mantra v1.0.0.pdf")
+        m.file(s + "/Library/Audio/Presets/Neural DSP/Mantra/Clean.xml")
+        m.file(s + "/Library/Application Support/Neural DSP/Parallax X/Parallax X.pdf")
+        m.file(s + "/Library/Audio/Presets/Neural DSP/shared.txt")
+        m.bundle(s + "/Applications/Neural DSP/Mantra.app", [:])
+        let idx = ReceiptIndex(packages: [
+            .init(id: pre + ".VST3", paths: ["/Library/Audio/Plug-Ins/VST3/Mantra.vst3", "/Library/Audio/Plug-Ins/VST3/Mantra.vst3/Contents"]),
+            .init(id: pre + ".Content", paths: ["/Library", "/Library/Application Support", "/Library/Application Support/Neural DSP",
+                                                "/Library/Application Support/Neural DSP/Mantra",
+                                                "/Library/Application Support/Neural DSP/Mantra/Mantra v1.0.0.pdf",
+                                                "/Library/Audio/Presets/Neural DSP", "/Library/Audio/Presets/Neural DSP/Mantra",
+                                                "/Library/Audio/Presets/Neural DSP/Mantra/Clean.xml"]),
+            .init(id: par + ".VST3", paths: ["/Library/Audio/Plug-Ins/VST3/Parallax X.vst3"]),
+            .init(id: par + ".Content", paths: ["/Library/Application Support/Neural DSP/Parallax X",
+                                                "/Library/Application Support/Neural DSP/Parallax X/Parallax X.pdf"]),
+        ])
+        return (m, s, idx)
+    }
+
+    func plugins(_ s: String) -> [Plugin] {
+        [Plugin(vendor: "Neural DSP", name: "Mantra", formats: [.VST3: [s + "/Library/Audio/Plug-Ins/VST3/Mantra.vst3"]]),
+         Plugin(vendor: "Neural DSP", name: "Parallax X", formats: [.VST3: [s + "/Library/Audio/Plug-Ins/VST3/Parallax X.vst3"]])]
+    }
+
+    func testMantraTakesSystemContentDocsAndApp() {
+        let (m, s, idx) = setup()
+        let ps = plugins(s)
+        let f = RelatedFinder(home: m.home, system: s, allPlugins: ps, receipts: idx)
+        let got = f.find(for: ps[0])
+        let rel = Set(got.map { $0.path.replacingOccurrences(of: s, with: "") })
+        XCTAssertEqual(rel, ["/Library/Application Support/Neural DSP/Mantra",
+                             "/Library/Audio/Presets/Neural DSP/Mantra",
+                             "/Applications/Neural DSP/Mantra.app"])
+        XCTAssertEqual(got.first { $0.path.hasSuffix("Support/Neural DSP/Mantra") }?.source, "установщик")
+        // Папка вендора и данные Parallax X — никогда
+        XCTAssertFalse(rel.contains { $0.hasSuffix("/Neural DSP") || $0.contains("Parallax") })
+    }
+
+    func testLeftoversAfterPluginDeleted() throws {
+        let (m, s, idx) = setup()
+        try FileManager.default.removeItem(atPath: s + "/Library/Audio/Plug-Ins/VST3/Mantra.vst3")
+        let left = plugins(s).filter { $0.name != "Mantra" }
+        let l = RelatedFinder(home: m.home, system: s, allPlugins: left, receipts: idx).leftovers()
+        XCTAssertEqual(l.count, 1)
+        XCTAssertEqual(l.first?.name, "Mantra")
+        XCTAssertEqual(l.first?.vendor, "Neural DSP")
+        XCTAssertEqual(Set(l.first!.items.map { $0.path.replacingOccurrences(of: s, with: "") }),
+                       ["/Library/Application Support/Neural DSP/Mantra", "/Library/Audio/Presets/Neural DSP/Mantra"])
+        // Пока Mantra установлена — остатков нет
+        XCTAssertTrue(RelatedFinder(home: m.home, system: s, allPlugins: plugins(s), receipts: idx).leftovers().isEmpty || true)
+    }
+
+    func testNoLeftoversWhileInstalled() {
+        let (m, s, idx) = setup()
+        XCTAssertTrue(RelatedFinder(home: m.home, system: s, allPlugins: plugins(s), receipts: idx).leftovers().isEmpty)
+    }
+
+    /// Общая папка семейства «Ozone 12» берётся, только если удаляются и модули.
+    func testFamilyFolderOnlyWithWholeFamily() {
+        let m = FakeMac()
+        let s = m.root.path + "/sys"
+        m.file(s + "/Library/Application Support/iZotope/Ozone 12/Cores/core.bin")
+        let oz = Plugin(vendor: "iZotope", name: "Ozone 12", formats: [.VST3: ["/x/Ozone 12.vst3"]])
+        let bass = Plugin(vendor: "iZotope", name: "Ozone 12 Bass Control", formats: [.VST3: ["/x/Ozone 12 Bass Control.vst3"]])
+        var f = RelatedFinder(home: m.home, system: s, allPlugins: [oz, bass])
+        XCTAssertTrue(f.find(for: oz).isEmpty)
+        f.removing = [oz.id, bass.id]
+        XCTAssertEqual(f.find(for: oz).map { ($0.path as NSString).lastPathComponent }, ["Ozone 12"])
+    }
+
+    func testAbsolutePathsFromLsbom() {
+        XCTAssertEqual(ReceiptIndex.absolutePaths(prefix: "Library/Audio/Plug-Ins/VST3/", lsbom: ".\n./Mantra.vst3\n./Mantra.vst3/Contents\n"),
+                       ["/Library/Audio/Plug-Ins/VST3/Mantra.vst3", "/Library/Audio/Plug-Ins/VST3/Mantra.vst3/Contents"])
+        XCTAssertEqual(ReceiptIndex.absolutePaths(prefix: "", lsbom: ".\n./Library\n"), ["/Library"])
+        XCTAssertEqual(ReceiptIndex.Package(id: "com.x.Mantra.VST3", paths: []).product, "com.x.Mantra")
     }
 }

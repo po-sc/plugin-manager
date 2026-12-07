@@ -25,6 +25,7 @@ struct ContentView: View {
         }
         .searchable(text: $app.query, placement: .toolbar, prompt: "Поиск по вендору или плагину")
         .sheet(isPresented: $app.showConfirm) { ConfirmSheet().environmentObject(app) }
+        .sheet(isPresented: $app.showLeftovers) { LeftoversSheet().environmentObject(app) }
         .onChange(of: app.focusSearchTick) { _ in focusToolbarSearch() }
         .onAppear { if app.result == nil { app.rescan() } }
     }

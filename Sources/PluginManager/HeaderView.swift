@@ -8,6 +8,7 @@ struct HeaderView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let w = app.result?.wavesAAXWarning { WavesCallout(w: w) }
+            if !app.leftovers.isEmpty { LeftoversCallout() }
             Meters()
             HStack(spacing: 8) {
                 ToolButton(title: "Нет в VST3", pressed: app.missingVST3) { app.missingVST3.toggle() }

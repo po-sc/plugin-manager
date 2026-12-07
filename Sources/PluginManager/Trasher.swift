@@ -27,7 +27,7 @@ enum Trasher {
         let exists: @Sendable (String) -> Bool = { (try? FileManager.default.attributesOfItem(atPath: $0)) != nil }
 
         // 1. Системные файлы — сначала, одним запросом пароля
-        var needAdmin = pluginPaths.filter { exists($0) && !fm.isDeletableFile(atPath: $0) }
+        var needAdmin = (pluginPaths + related).filter { exists($0) && !fm.isDeletableFile(atPath: $0) }
         if !needAdmin.isEmpty {
             switch await runAdmin(needAdmin) {
             case .ok(let folder): out.adminFolder = folder
@@ -54,7 +54,8 @@ enum Trasher {
 
         // 3. Пресеты и настройки — только когда плагины ушли целиком
         if pluginPaths.allSatisfy({ !exists($0) }) {
-            _ = await trashItems(related.filter(exists))
+            let deniedRelated = await trashItems(related.filter(exists))
+            if !deniedRelated.isEmpty, case .failed(let msg, _) = await runAdmin(deniedRelated) { out.error = msg }
         } else {
             out.keptRelated = related.filter(exists)
         }

@@ -9,6 +9,26 @@ if args.contains("--report") {
     print(Report.text(Scanner.scan()))
     exit(0)
 }
+if args.contains("--leftovers") || args.contains("--related") {
+    // Только чтение: что приложение предложит удалить
+    let r = Scanner.scan()
+    let finder = RelatedFinder(allPlugins: r.plugins, receipts: ReceiptIndex.load())
+    if let i = args.firstIndex(of: "--related"), i + 1 < args.count {
+        let q = args[i + 1].lowercased()
+        for p in r.plugins where p.name.lowercased() == q || (p.vendor + " " + p.name).lowercased() == q {
+            print("\(p.vendor) · \(p.name)")
+            for x in finder.find(for: p) { print("  [\(x.source)] \(x.path)  \(x.size / 1000) КБ") }
+        }
+    } else {
+        let l = finder.leftovers()
+        print("Остатки удалённых плагинов: \(l.count)")
+        for x in l {
+            print("\(x.vendor) · \(x.name)  \(x.size / 1_000_000) МБ")
+            for i in x.items { print("  \(i.path)") }
+        }
+    }
+    exit(0)
+}
 if args.contains("--json") {
     let e = JSONEncoder()
     e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]

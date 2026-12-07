@@ -64,6 +64,14 @@ final class AppState: ObservableObject {
     @Published private(set) var deleting = false
     @Published var done: DoneMessage?
 
+    // Остатки удалённых плагинов (по квитанциям установщика)
+    @Published private(set) var leftovers: [Leftover] = []
+    @Published var showLeftovers = false
+    @Published var leftoversOff: Set<String> = []
+    private var relatedFor: Set<String> = []
+    /// Квитанции установщика читаются один раз в фоне (первый раз ~20 с, потом из кэша).
+    private lazy var receiptsTask: Task<ReceiptIndex, Never> = Task.detached(priority: .utility) { ReceiptIndex.load() }
+
     /// Увеличивается по Cmd+F — поле поиска забирает фокус.
     @Published var focusSearchTick = 0
 
@@ -87,7 +95,7 @@ final class AppState: ObservableObject {
 
     // MARK: Сканирование
 
-    var canRescan: Bool { !scanning && !deleting && !showConfirm }
+    var canRescan: Bool { !scanning && !deleting && !showConfirm && !showLeftovers }
 
     func rescan() {
         guard canRescan else { return }
@@ -103,6 +111,7 @@ final class AppState: ObservableObject {
         if gen == scanGeneration {
             apply(r)
             scanning = false
+            refreshLeftovers()
         }
         return r
     }
@@ -114,6 +123,7 @@ final class AppState: ObservableObject {
         result = r
         sizes = [:]
         related = [:]
+        relatedFor = []
         let known = Set(r.plugins.flatMap(\.ownFiles))
         let keep = selection.intersection(known)
         if keep != selection { selection = keep } else { selectionChanged() }
@@ -259,15 +269,21 @@ final class AppState: ObservableObject {
     }
 
     func loadRelated() {
+        // Набор удаляемых плагинов поменялся — общие папки семейства могли стать «своими» или наоборот
+        let ids = Set(summary.whole.map(\.id))
+        if ids != relatedFor { related = [:]; relatedFor = ids }
         let whole = summary.whole.filter { related[$0.id] == nil }
         guard !whole.isEmpty else { return }
         let all = vendors.flatMap(\.plugins)
         let gen = scanGeneration
+        let receipts = receiptsTask
         relatedLoading = true
         relatedTask?.cancel()
         relatedTask = Task {
+            let index = await receipts.value
             let found = await Task.detached(priority: .userInitiated) { () -> [String: [RelatedItem]] in
-                let finder = RelatedFinder(allPlugins: all)
+                var finder = RelatedFinder(allPlugins: all, receipts: index)
+                finder.removing = ids
                 var out: [String: [RelatedItem]] = [:]
                 for p in whole {
                     if Task.isCancelled { break }
@@ -351,6 +367,50 @@ final class AppState: ObservableObject {
                     if !outcome.keptRelated.isEmpty { t += " Пресеты и настройки не тронуты, раз плагин удалился не полностью." }
                 }
                 done = DoneMessage(text: t, isError: true)
+            }
+        }
+    }
+
+    // MARK: Остатки удалённых плагинов
+
+    private var leftoversTask: Task<Void, Never>?
+
+    func refreshLeftovers() {
+        guard let r = result else { return }
+        let all = r.plugins
+        let receipts = receiptsTask
+        leftoversTask?.cancel()
+        leftoversTask = Task {
+            let index = await receipts.value
+            let found = await Task.detached(priority: .utility) { RelatedFinder(allPlugins: all, receipts: index).leftovers() }.value
+            guard !Task.isCancelled else { return }
+            leftovers = found
+            leftoversOff = leftoversOff.intersection(Set(found.flatMap { $0.items.map(\.path) }))
+        }
+    }
+
+    var leftoversChosen: [String] {
+        leftovers.flatMap(\.items).map(\.path).filter { !leftoversOff.contains($0) }
+    }
+
+    func trashLeftovers() {
+        let allowed = Set(leftovers.flatMap { $0.items.map(\.path) })
+        let paths = leftoversChosen.filter(allowed.contains)
+        guard !deleting, !paths.isEmpty else { return }
+        deleting = true
+        showLeftovers = false
+        Task {
+            let outcome = await Trasher.trash(plugin: [], related: paths)
+            _ = await scan()
+            deleting = false
+            if outcome.cancelled && outcome.trashed.isEmpty {
+                done = DoneMessage(text: "Ввод пароля отменён — остатки не тронуты.", isError: true)
+            } else if outcome.failed.isEmpty {
+                var t = "Готово: остатки (\(Fmt.n(outcome.trashed.count, "элемент", "элемента", "элементов"))) в Корзине."
+                if let f = outcome.adminFolderName { t += " Системные — в папке «\(f)»." }
+                done = DoneMessage(text: t, isError: false)
+            } else {
+                done = DoneMessage(text: "Не всё удалилось: \(Fmt.n(outcome.failed.count, "элемент", "элемента", "элементов")) на месте. \(outcome.error ?? "")", isError: true)
             }
         }
     }

@@ -127,7 +127,7 @@ struct RelatedSection: View {
         let wholeEmpty = app.summary.whole.isEmpty
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Toggle(isOn: $app.withRelated) { Text("Также удалить пресеты и настройки") }
+                Toggle(isOn: $app.withRelated) { Text("Также удалить пресеты, настройки, документацию и данные") }
                     .toggleStyle(.checkbox)
                     .disabled(wholeEmpty)
                 if app.withRelated && app.relatedLoading {
@@ -171,7 +171,7 @@ struct RelatedList: View {
             .frame(height: listHeight(lines: lines, max: 190))
             .background(RoundedRectangle(cornerRadius: 8).fill(Theme.bg))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line))
-            Text("Найдено по точному имени плагина. Общие файлы вендора, которые нужны другим плагинам, сюда не попадают. Сними галочку с того, что хочешь оставить.")
+            Text("Найдено по квитанциям установщика и по точному имени плагина — в папках пользователя и системы, включая документацию и standalone-приложение. Общие файлы вендора и семейства, которые нужны другим плагинам, сюда не попадают. Сними галочку с того, что хочешь оставить.")
                 .font(.system(size: 11.5)).foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -192,6 +192,11 @@ struct RelatedRow: View {
             Text(item.path).font(Theme.monoSmall).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
+            Text(item.path.hasSuffix(".app") ? "приложение" : item.source)
+                .font(.system(size: 10.5)).foregroundStyle(Theme.muted)
+                .padding(.horizontal, 5).padding(.vertical, 1)
+                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
+                .fixedSize()
             Text(Fmt.size(item.size)).font(Theme.monoSmall).foregroundStyle(Theme.muted)
         }
     }
@@ -210,6 +215,89 @@ struct PathSizeLine: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
             Text(size.map(Fmt.size) ?? "…").font(Theme.monoSmall).foregroundStyle(Theme.muted)
+        }
+    }
+}
+
+/// Плашка над счётчиками: найдены остатки удалённых плагинов.
+struct LeftoversCallout: View {
+    @EnvironmentObject var app: AppState
+    var body: some View {
+        let total = app.leftovers.map(\.size).reduce(0, +)
+        HStack(spacing: 12) {
+            Image(systemName: "shippingbox").foregroundStyle(Theme.accent)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Остатки удалённых плагинов: \(app.leftovers.count) · \(Fmt.size(total))")
+                    .font(.system(size: 13.5, weight: .semibold))
+                Text("Плагинов уже нет, а их документация, пресеты и данные из установщика остались на диске.")
+                    .font(.system(size: 12)).foregroundStyle(Theme.muted)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            ToolButton(title: "Показать") { app.showLeftovers = true }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.panel))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.accent))
+    }
+}
+
+/// Лист с остатками удалённых плагинов.
+struct LeftoversSheet: View {
+    @EnvironmentObject var app: AppState
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let chosen = Set(app.leftoversChosen)
+        let size = app.leftovers.flatMap(\.items).filter { chosen.contains($0.path) }.map(\.size).reduce(0, +)
+        let lines = app.leftovers.count + app.leftovers.reduce(0) { $0 + $1.items.count }
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Остатки удалённых плагинов").font(.system(size: 18, weight: .bold))
+                Text("Установщики этих плагинов поставили файлы, которые остались после удаления самих плагинов. Найдено по квитанциям установщика macOS и только с именем плагина в пути. Сними галочку с того, что хочешь оставить.")
+                    .font(.system(size: 12.5)).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(app.leftovers) { l in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("\(l.vendor) · \(l.name)").font(.system(size: 12.5, weight: .semibold))
+                            ForEach(l.items) { r in LeftoverRow(item: r) }
+                        }
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(height: listHeight(lines: lines, max: 320))
+            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.bg))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line))
+            HStack {
+                Text("Выбрано: \(Fmt.n(chosen.count, "элемент", "элемента", "элементов")), \(Fmt.size(size))")
+                    .font(.system(size: 13, weight: .semibold)).monospacedDigit()
+                Spacer()
+                Button("Отмена") { dismiss() }.keyboardShortcut(.cancelAction)
+                DangerButton(title: "Удалить в Корзину", disabled: chosen.isEmpty) { app.trashLeftovers() }
+            }
+        }
+        .padding(20)
+        .frame(width: 720)
+    }
+}
+
+struct LeftoverRow: View {
+    @EnvironmentObject var app: AppState
+    var item: RelatedItem
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            TriCheckbox(state: app.leftoversOff.contains(item.path) ? .none : .all, action: {
+                if app.leftoversOff.contains(item.path) { app.leftoversOff.remove(item.path) } else { app.leftoversOff.insert(item.path) }
+            }, label: "Удалить этот элемент")
+            Text(item.path).font(Theme.monoSmall).textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+            IconButton(systemImage: "folder", help: "Показать в Finder") { Finder.reveal(item.path) }
+            Text(Fmt.size(item.size)).font(Theme.monoSmall).foregroundStyle(Theme.muted)
         }
     }
 }
