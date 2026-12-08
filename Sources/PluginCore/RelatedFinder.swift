@@ -90,7 +90,7 @@ public struct RelatedFinder: Sendable {
          home + "/Library/Containers", home + "/Library/Application Scripts", home + "/Library/Logs"]
     }
     /// Внутри этих папок может лежать связанное (сами папки — никогда).
-    var allowedRoots: [String] { vendorRoots.map(\.path) + idRoots + [system + "/Library"] }
+    public var allowedRoots: [String] { vendorRoots.map(\.path) + idRoots + [system + "/Library"] }
 
     static let vendorSuffixes = ["", "audio", "audiotechnologies", "records", "digital", "dsp", "software", "music",
                                  "plugins", "uadx", "instruments", "labs", "sound", "inc", "llc", "gmbh", "ltd"]
@@ -133,6 +133,18 @@ public struct RelatedFinder: Sendable {
 
     /// Пакеты установщика, все бандлы которых уже удалены (и такого плагина нет в скане), — и данные с их именем.
     public func leftovers() -> [Leftover] {
+        let receiptBased = receiptLeftovers()
+        // Остатки без квитанций — по доказательствам; то, что уже нашлось по квитанциям, не дублируем
+        let ctx = Context(finder: self, extra: [])
+        let taken = Set(receiptBased.flatMap { $0.items.map(\.path) })
+        let orphan = orphanLeftovers(ctx, exclude: taken).filter { !$0.items.isEmpty }
+        return (receiptBased + orphan).sorted {
+            ($0.vendor.lowercased(), $0.name.lowercased()) < ($1.vendor.lowercased(), $1.name.lowercased())
+        }
+    }
+
+    /// Остатки по квитанциям: пакеты, все бандлы которых удалены.
+    func receiptLeftovers() -> [Leftover] {
         guard let r = receipts else { return [] }
         let installedPaths = Set(allPlugins.flatMap(\.allPaths).map { String($0.dropFirst(system.count)) })
         let installedKeys = Set(allPlugins.flatMap { Self.identity(of: $0).keys })

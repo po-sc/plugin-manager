@@ -352,6 +352,7 @@ final class AppState: ObservableObject {
                 t += ". Перезапусти DAW, чтобы она перестала их видеть."
                 if let f = outcome.adminFolderName { t += " Системные файлы — в Корзине, в папке «\(f)»." }
                 if !outcome.keptRelated.isEmpty { t += " Пресеты не тронуты." }
+                if !outcome.emptyFolders.isEmpty { t += " Заодно убраны опустевшие папки вендора: \(outcome.emptyFolders.count)." }
                 done = DoneMessage(text: t, isError: false)
             } else {
                 let n = outcome.failed.count
@@ -405,6 +406,7 @@ final class AppState: ObservableObject {
                 done = DoneMessage(text: "Ввод пароля отменён — остатки не тронуты.", isError: true)
             } else if outcome.failed.isEmpty {
                 var t = "Готово: остатки (\(Fmt.n(outcome.trashed.count, "элемент", "элемента", "элементов"))) в Корзине."
+                if !outcome.emptyFolders.isEmpty { t += " Опустевших папок вендора убрано: \(outcome.emptyFolders.count)." }
                 if let f = outcome.adminFolderName { t += " Системные — в папке «\(f)»." }
                 done = DoneMessage(text: t, isError: false)
             } else {

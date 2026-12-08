@@ -754,3 +754,170 @@ final class TrapTests: XCTestCase {
                                         "/Library/Preferences/com.native-instruments.Waves-C1 Stereo.plist"])
     }
 }
+
+/// Остатки без квитанций: доказательства, а не имена.
+final class OrphanTests: XCTestCase {
+    func env() -> (FakeMac, String) { let m = FakeMac(); return (m, m.root.path + "/sys") }
+    func leftovers(_ m: FakeMac, _ s: String, _ ps: [Plugin]) -> [Leftover] {
+        RelatedFinder(home: m.home, system: s, allPlugins: ps).leftovers()
+    }
+    func paths(_ l: [Leftover], _ m: FakeMac, _ s: String) -> Set<String> {
+        Set(l.flatMap(\.items).map { $0.path.replacingOccurrences(of: s, with: "").replacingOccurrences(of: m.home, with: "~") })
+    }
+
+    /// Пользовательская папка удалённого плагина у установленного вендора (Mantra рядом с Parallax X) — найдена, без галочки.
+    func testPerUserFolderOfRemovedPlugin() {
+        let (m, s) = env()
+        let par = Plugin(vendor: "Neural DSP", name: "Parallax X", formats: [.VST3: [s + "/Library/Audio/Plug-Ins/VST3/Parallax X.vst3"]])
+        m.bundle(s + "/Library/Audio/Plug-Ins/VST3/Parallax X.vst3", [:])
+        m.file(m.home + "/Library/Application Support/Neural DSP/Parallax X/s.json")
+        m.file(m.home + "/Library/Application Support/Neural DSP/Mantra/s.json")
+        m.file(m.home + "/Library/Application Support/Neural DSP/LicenseSupport/x")
+        let l = leftovers(m, s, [par])
+        XCTAssertEqual(paths(l, m, s), ["~/Library/Application Support/Neural DSP/Mantra"])
+        XCTAssertTrue(l.flatMap(\.items).allSatisfy { $0.tier == .confirm })
+    }
+
+    /// Пресеты неустановленного инструмента при установленном Analog Lab — общая библиотека, не остаток.
+    func testVendorSoundLibraryIsNotLeftover() {
+        let (m, s) = env()
+        let lab = Plugin(vendor: "Arturia", name: "Analog Lab V", formats: [.VST3: [s + "/Library/Audio/Plug-Ins/VST3/Analog Lab V.vst3"]])
+        m.bundle(s + "/Library/Audio/Plug-Ins/VST3/Analog Lab V.vst3", [:])
+        m.file(s + "/Library/Arturia/Presets/Analog Lab V/a.labx")
+        m.file(s + "/Library/Arturia/Presets/DX7 V/Factory/b.dx7x")
+        XCTAssertTrue(leftovers(m, s, [lab]).isEmpty)
+    }
+
+    /// Вендор без плагинов: с плагинными файлами — найден; системная папка Apple и вендор с приложением — нет.
+    func testOrphanVendorFolders() {
+        let (m, s) = env()
+        let other = Plugin(vendor: "FabFilter", name: "Pro-Q 4", formats: [.VST3: [s + "/Library/Audio/Plug-Ins/VST3/FabFilter Pro-Q 4.vst3"]])
+        m.file(s + "/Library/Application Support/Leapwing/alschmitt1plugin.settings")
+        m.file(s + "/Library/Application Support/Leapwing/alschmitt-manual.pdf")
+        m.bundle(s + "/Library/Application Support/iLifeMediaBrowser/Plug-Ins/iLMBLogicPlugin.ilmbplugin",
+                 ["CFBundleIdentifier": "com.apple.iLifeMediaBrowser.Logic"])
+        m.file(s + "/Library/Application Support/Ableton/Presets/x.adv")
+        m.bundle(s + "/Applications/Ableton Live 12 Suite.app", ["CFBundleIdentifier": "com.ableton.live"])
+        m.file(s + "/Library/Application Support/Dortania/readme.txt")
+        XCTAssertEqual(paths(leftovers(m, s, [other]), m, s), ["/Library/Application Support/Leapwing"])
+    }
+
+    /// NKS: установленный под другим именем (BinName есть) — не остаток; удалённый — остаток со всеми следами.
+    func testNKSRecords() {
+        let (m, s) = env()
+        let verve = Plugin(vendor: "Universal Audio (UADx)", name: "UADx Verve", formats: [.VST3: [s + "/Library/Audio/Plug-Ins/VST3/uaudio_verve.vst3"]])
+        let sc = s + "/Library/Application Support/Native Instruments/Service Center"
+        m.file(sc + "/Universal Audio (UADx)-UADx Verve Analog Machines.xml", "<ProductHints><Product><BinName>uaudio_verve</BinName></Product></ProductHints>")
+        m.file(s + "/Library/Preferences/com.native-instruments.Universal Audio (UADx)-UADx Verve Analog Machines.plist")
+        m.file(sc + "/Brainworx-bx_XL V3.xml", "<ProductHints><Product><BinName>bx_XL V3</BinName></Product></ProductHints>")
+        m.file(s + "/Library/Preferences/com.native-instruments.Brainworx-bx_XL V3.plist")
+        m.file(s + "/Users/Shared/Native Instruments/installed_products/Brainworx-bx_XL V3.json", "{\"InstallDir\":\"/Applications/Plugin Alliance/bx_XL V3\"}")
+        let l = leftovers(m, s, [verve])
+        XCTAssertEqual(paths(l, m, s), ["/Library/Preferences/com.native-instruments.Brainworx-bx_XL V3.plist",
+                                        "/Library/Application Support/Native Instruments/Service Center/Brainworx-bx_XL V3.xml",
+                                        "/Users/Shared/Native Instruments/installed_products/Brainworx-bx_XL V3.json"])
+        XCTAssertEqual(l.map(\.name), ["записи NKS удалённых плагинов"])
+    }
+
+    /// Папка, внутри которой лежат сами плагины (Avid/Audio), — не остаток никогда.
+    func testFolderWithPluginRootsInside() {
+        let (m, s) = env()
+        let aax = Plugin(vendor: "Avid", name: "EQ3", formats: [.AAX: [s + "/Library/Application Support/Avid/Audio/Plug-Ins/EQ3.aaxplugin"]])
+        m.bundle(s + "/Library/Application Support/Avid/Audio/Plug-Ins/EQ3.aaxplugin", [:])
+        m.file(s + "/Library/Application Support/Avid/Audio/Plug-Ins/x.preset")
+        XCTAssertTrue(leftovers(m, s, [aax]).isEmpty)
+    }
+}
+
+final class EmptyFolderTests: XCTestCase {
+    func testOnlyEmptyVendorFoldersUpToRoot() throws {
+        let m = FakeMac()
+        let root = m.root.path + "/Library/Application Support"
+        m.file(root + "/Neural DSP/.DS_Store")
+        m.file(root + "/Neural DSP/Mantra/x")
+        m.file(root + "/iZotope/Ozone 12 EQ/x")
+        m.file(root + "/iZotope/Ozone 12/keep")
+        let fm = FileManager.default
+        try fm.removeItem(atPath: root + "/Neural DSP/Mantra")
+        try fm.removeItem(atPath: root + "/iZotope/Ozone 12 EQ")
+        let c = EmptyFolders.candidates(after: [root + "/Neural DSP/Mantra", root + "/iZotope/Ozone 12 EQ"], stopAt: [root])
+        XCTAssertEqual(c, [root + "/Neural DSP"], "iZotope не пустая, корень не трогаем")
+        XCTAssertTrue(EmptyFolders.candidates(after: [root + "/X"], stopAt: [root]).isEmpty)
+    }
+}
+
+/// Ловушки третьей проверки Fable: библиотеки, внешние диски, не-аудио папки.
+final class OrphanTrapTests: XCTestCase {
+    func env() -> (FakeMac, String) { let m = FakeMac(); return (m, m.root.path + "/sys") }
+    let any = Plugin(vendor: "FabFilter", name: "Pro-Q 4", formats: [.VST3: ["/x/FabFilter Pro-Q 4.vst3"]])
+    func paths(_ m: FakeMac, _ s: String, _ ps: [Plugin]) -> Set<String> {
+        Set(RelatedFinder(home: m.home, system: s, allPlugins: ps).leftovers().flatMap(\.items)
+            .map { $0.path.replacingOccurrences(of: s, with: "").replacingOccurrences(of: m.home, with: "~") })
+    }
+
+    /// Библиотека Kontakt в /Users/Shared, зарегистрированная в NI (ContentDir), — не остаток; запись с дефисом в имени — тоже.
+    func testRegisteredLibraryAndDashedRecord() {
+        let (m, s) = env()
+        m.file(s + "/Users/Shared/Session Guitarist Library/Patches/a.nksf")
+        m.file(s + "/Users/Shared/Session Guitarist Library/x.nicnt")
+        let plist = s + "/Library/Preferences/com.native-instruments.Session Guitarist - Picked Acoustic.plist"
+        m.file(plist)
+        try! PropertyListSerialization.data(fromPropertyList: ["ContentDir": "/:Users:Shared:Session Guitarist Library", "SNPID": "123"],
+                                            format: .xml, options: 0).write(to: URL(fileURLWithPath: plist))
+        XCTAssertTrue(paths(m, s, [any]).isEmpty)
+    }
+
+    /// Плагин, чей ContentDir на отключённом внешнем диске, — не «удалён».
+    func testUnmountedVolume() {
+        let (m, s) = env()
+        let plist = s + "/Library/Preferences/com.native-instruments.Acme-Big Synth.plist"
+        m.file(plist)
+        try! PropertyListSerialization.data(fromPropertyList: ["InstallDir": "Samples SSD:Acme:Big Synth"], format: .xml, options: 0)
+            .write(to: URL(fileURLWithPath: plist))
+        XCTAssertTrue(paths(m, s, [any]).isEmpty)
+    }
+
+    /// Папки не-аудио приложений и обратный DNS — не вендоры.
+    func testNonAudioFolders() {
+        let (m, s) = env()
+        m.file(m.home + "/Library/Application Support/obs-studio/plugin_config/x.json")
+        m.file(m.home + "/Library/Application Support/org.foo.bar/plugin.json")
+        m.file(m.home + "/Library/Application Support/Code/User/settings.json")
+        XCTAssertTrue(paths(m, s, [any]).isEmpty)
+    }
+
+    /// «bx» при установленном «bx_mastering studio.app» — не остаток.
+    func testShortVendorWithApp() {
+        let (m, s) = env()
+        m.bundle(s + "/Applications/bx_mastering studio.app", ["CFBundleIdentifier": "com.plugin-alliance.masteringstudio"])
+        m.file(m.home + "/Library/Application Support/bx/x.fxp")
+        XCTAssertTrue(paths(m, s, [any]).isEmpty)
+    }
+
+    /// Пустая папка удалённого вендора (путь был в квитанции соседнего пакета) — найдена; настройки плагинов «MH» — тоже.
+    func testEmptyVendorFolderAndPluginPrefsDir() throws {
+        let (m, s) = env()
+        try FileManager.default.createDirectory(atPath: s + "/Library/Application Support/Pulsar", withIntermediateDirectories: true)
+        m.file(s + "/Library/Application Support/Pulsar/.DS_Store")
+        m.file(m.home + "/Library/Preferences/MH Plugin Preferences/MHShell.settings")
+        let idx = ReceiptIndex(packages: [
+            .init(id: "com.MakingPizzas.pkg.PulsarMuAU", paths: ["/Library/Audio/Plug-Ins/Components/Pulsar Mu.component"]),
+            .init(id: "com.MakingPizzas.pkg.PulsarMuPRESETS", paths: ["/Library/Application Support/Pulsar", "/Library/Application Support/Pulsar/Mu"]),
+        ])
+        let l = RelatedFinder(home: m.home, system: s, allPlugins: [any], receipts: idx).leftovers()
+        let got = Set(l.flatMap(\.items).map { $0.path.replacingOccurrences(of: s, with: "").replacingOccurrences(of: m.home, with: "~") })
+        XCTAssertEqual(got, ["/Library/Application Support/Pulsar", "~/Library/Preferences/MH Plugin Preferences"])
+        XCTAssertEqual(l.flatMap(\.items).first { $0.path.hasSuffix("/Pulsar") }?.tier, .auto)
+    }
+
+    /// Пустая папка-ссылка не удаляется.
+    func testEmptySymlinkFolderKept() throws {
+        let m = FakeMac()
+        let root = m.root.path + "/AS"
+        let target = m.root.path + "/elsewhere/Vendor"
+        try FileManager.default.createDirectory(atPath: target, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: root + "/Vendor", withDestinationPath: target)
+        XCTAssertTrue(EmptyFolders.candidates(after: [root + "/Vendor/Plugin"], stopAt: [root]).isEmpty)
+    }
+}

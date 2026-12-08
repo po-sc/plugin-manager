@@ -8,6 +8,8 @@ struct TrashOutcome {
     /// Пресеты и настройки, которые не трогали, потому что сам плагин удалился не полностью.
     var keptRelated: [String] = []
     var cancelled = false
+    /// Опустевшие папки вендора, которые тоже ушли в Корзину.
+    var emptyFolders: [String] = []
     var error: String?
     var adminFolder: String?
     var adminFolderName: String? { adminFolder.map { ($0 as NSString).lastPathComponent } }
@@ -27,7 +29,8 @@ enum Trasher {
         let exists: @Sendable (String) -> Bool = { (try? FileManager.default.attributesOfItem(atPath: $0)) != nil }
 
         // 1. Системные файлы — сначала, одним запросом пароля
-        var needAdmin = (pluginPaths + related).filter { exists($0) && !fm.isDeletableFile(atPath: $0) }
+        // Пресеты и настройки — только после того, как ушли сами плагины (шаг 3), даже системные
+        var needAdmin = pluginPaths.filter { exists($0) && !fm.isDeletableFile(atPath: $0) }
         if !needAdmin.isEmpty {
             switch await runAdmin(needAdmin) {
             case .ok(let folder): out.adminFolder = folder
@@ -64,6 +67,12 @@ enum Trasher {
             if out.keptRelated.contains(p) { continue }
             if exists(p) { out.failed.append(p) } else { out.trashed.append(p) }
         }
+
+        // 4. Опустевшие папки вендора — тоже в Корзину (без пароля; системные пустые папки остаются)
+        let finder = RelatedFinder(allPlugins: [])
+        let empty = EmptyFolders.candidates(after: out.trashed, stopAt: finder.allowedRoots + finder.pluginRoots)
+        if !empty.isEmpty { _ = await trashItems(empty) }
+        out.emptyFolders = empty.filter { !exists($0) }
         return out
     }
 

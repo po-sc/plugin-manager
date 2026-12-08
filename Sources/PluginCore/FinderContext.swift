@@ -16,6 +16,12 @@ extension RelatedFinder {
         private var walks: [String: [Entry]] = [:]
         private var ownerCache: [String: (best: Int, set: [Int])] = [:]
         private var receiptChildren: [String: Set<String>]?
+        var appVendorCache: Set<String>?
+        var installedAliasCache: Set<String>?
+        var installedVendorDirsCache: [String]?
+        var installedStemsCache: Set<String>?
+        var registeredContentCache: [String]?
+        var appRawCache: [String]?
         let protectedPaths: [String]
 
         init(finder: RelatedFinder, extra: [(Plugin, [ReceiptIndex.Package])]) {
@@ -374,6 +380,17 @@ extension RelatedFinder {
                          f.home + "/Library/Caches", f.home + "/Music"] {
                 for x in list(root) where exactNames.contains(NameRules.alnum(RelatedFinder.stripExt(x))) && owners(x).set.contains(i) {
                     add(root + "/" + x, Hit(source: "по имени", tier: .confirm, note: "лежит отдельно — проверь"))
+                }
+            }
+
+            // Данные в папке другого вендора (UAD-пресеты в папке Antares): только длинное имя из нескольких слов
+            let longName = NameRules.alnum(p.name).count >= 8 && p.name.split(separator: " ").count >= 2
+            if longName && ghostPkgs[i] == nil {
+                let own = Set(vdirs.map(\.path))
+                for vd in installedVendorDirs() where !own.contains(vd) {
+                    for e in walk(vd) where e.owners == [i] && e.best >= 8 && e.depth <= 2 {
+                        add(e.path, Hit(source: "по имени", tier: .confirm, note: "в папке другого вендора — проверь", depth: e.depth))
+                    }
                 }
             }
 
