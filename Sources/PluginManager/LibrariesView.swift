@@ -88,6 +88,7 @@ struct LibTile: View {
                 Image(systemName: icon).font(.system(size: 10, weight: .bold))
                 Text(key.uppercased()).font(.system(size: 10.5, weight: .bold)).tracking(0.8)
             }
+            .frame(height: 14)  // значки разной высоты не меняют высоту плитки
             .foregroundStyle(tint ?? Theme.muted)
             Text(value).font(.system(size: 22, weight: .bold, design: .rounded)).monospacedDigit()
             Text(hint).font(.system(size: 11)).foregroundStyle(Theme.muted).lineLimit(1)

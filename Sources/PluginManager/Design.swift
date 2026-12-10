@@ -158,7 +158,7 @@ struct Chip: View {
                 if let icon { Image(systemName: icon).font(.system(size: 11, weight: .semibold)) }
                 Text(title).font(.system(size: 12.5, weight: on ? .semibold : .regular))
             }
-            .padding(.horizontal, 11).padding(.vertical, 5)
+            .padding(.horizontal, 11).frame(height: UI.chipHeight)
             .foregroundStyle(on ? Theme.onAccent : Theme.fg)
             .background(Capsule().fill(on ? Theme.accent : Theme.panel))
             .overlay(Capsule().strokeBorder(on ? Theme.accent : Theme.line.opacity(hover ? 1 : 0.8)))

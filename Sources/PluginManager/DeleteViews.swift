@@ -107,7 +107,7 @@ struct ConfirmSheet: View {
                 Text("Итого: \(Fmt.n(pluginPaths.count + extra.count, "элемент", "элемента", "элементов")), \(sizeKnown ? Fmt.size(total) : "считаю размер…")")
                     .font(.system(size: 13, weight: .semibold)).monospacedDigit()
                 Spacer()
-                Button("Отмена") { dismiss() }.keyboardShortcut(.cancelAction)
+                ToolButton(title: "Отмена", shortcut: .cancelAction) { dismiss() }
                 DangerButton(title: "Удалить в Корзину",
                              disabled: pluginPaths.isEmpty || (app.withRelated && app.relatedLoading)) {
                     app.trash(pluginPaths: pluginPaths, relatedPaths: extra.map(\.path))
@@ -402,7 +402,7 @@ struct LeftoversSheet: View {
                 Text("Выбрано: \(Fmt.n(chosen.count, "элемент", "элемента", "элементов")) из \(all.count), \(Fmt.size(size))")
                     .font(.system(size: 13, weight: .semibold)).monospacedDigit()
                 Spacer()
-                Button("Отмена") { dismiss() }.keyboardShortcut(.cancelAction)
+                ToolButton(title: "Отмена", shortcut: .cancelAction) { dismiss() }
                 DangerButton(title: "Удалить в Корзину", disabled: chosen.isEmpty) { app.trashLeftovers() }
             }
         }

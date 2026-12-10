@@ -28,13 +28,12 @@ public enum HTMLReport {
         <!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Плагины на Mac — отчёт</title>
         <meta name="viewport" content="width=device-width,initial-scale=1">
         <style>
-        :root{--bg:#eef0f2;--panel:#fff;--line:#d5dadf;--fg:#110f0f;--muted:#5f6770;--accent:#a9482c;
+        :root{--bg:#f4f2ee;--panel:#fff;--line:#e3dfd7;--fg:#211f1c;--muted:#6d6860;--accent:#c76a12;
         --AU:#2f6fb5;--VST3:#7a4bc0;--VST2:#8a6a2e;--AAX:#2c8a5a;--CLAP:#b23c55}
-        @media (prefers-color-scheme:dark){:root{--bg:#121112;--panel:#1b1b1d;--line:#2e3034;--fg:#e6e8eb;--muted:#9aa1a9;--accent:#cc816b;
+        @media (prefers-color-scheme:dark){:root{--bg:#161513;--panel:#211f1d;--line:#34312d;--fg:#ece8e0;--muted:#a29c92;--accent:#f0952e;
         --AU:#6aa4e8;--VST3:#b48cf0;--VST2:#d0aa62;--AAX:#5cc890;--CLAP:#ec7590}}
         *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",sans-serif;padding:40px 24px}
         .wrap{max-width:1000px;margin:0 auto}h1{font:700 30px/1.1 -apple-system,"SF Pro Display",sans-serif;margin:0 0 4px}
-        h1::after{content:"";display:block;width:48px;height:3px;border-radius:2px;margin-top:10px;background:var(--accent)}
         .sub{color:var(--muted);margin:0 0 24px}
         .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:28px}
         .tile{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
@@ -57,7 +56,7 @@ public enum HTMLReport {
         <div class="tiles"><div class="tile"><div class="k">Всего</div><div class="v">\(r.pluginCount)</div></div>
         """
         for (f, n) in counts { h += "<div class=\"tile\" style=\"--c:var(--\(f.rawValue))\"><div class=\"k\">\(f.rawValue)</div><div class=\"v\">\(n)</div></div>" }
-        h += "<div class=\"tile\" style=\"--c:var(--accent)\"><div class=\"k\">Место</div><div class=\"v\">\(size(total))</div></div></div><h2>Плагины по вендорам</h2>"
+        h += "<div class=\"tile\"><div class=\"k\">Место</div><div class=\"v\">\(size(total))</div></div></div><h2>Плагины по вендорам</h2>"
 
         for v in r.vendors {
             let vs = v.plugins.reduce(Int64(0)) { $0 + (sizes[$1.id] ?? 0) }

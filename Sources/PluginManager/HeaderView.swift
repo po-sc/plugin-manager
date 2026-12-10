@@ -45,7 +45,7 @@ struct SortMenu: View {
         }
         .menuStyle(.borderlessButton)
         .fixedSize()
-        .padding(.horizontal, 11).padding(.vertical, 5)
+        .padding(.horizontal, 11).frame(height: UI.chipHeight)
         .background(Capsule().fill(Theme.panel))
         .overlay(Capsule().strokeBorder(Theme.line.opacity(0.8)))
         .help("Порядок вендоров и плагинов")
@@ -181,6 +181,7 @@ struct Meter: View {
                     if let icon { Image(systemName: icon).font(.system(size: 10, weight: .bold)) }
                     Text(key.uppercased()).font(.system(size: 10.5, weight: .bold)).tracking(0.8)
                 }
+                .frame(height: 14)  // значки разной высоты не меняют высоту плитки
                 .foregroundStyle(color ?? Theme.muted)
                 Text(loading ? "–" : value).font(.system(size: 22, weight: .bold, design: .rounded)).monospacedDigit()
                     .foregroundStyle(Theme.fg).lineLimit(1).minimumScaleFactor(0.7)

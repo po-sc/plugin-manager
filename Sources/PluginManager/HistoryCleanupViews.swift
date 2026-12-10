@@ -72,7 +72,7 @@ struct HistorySheet: View {
                 Spacer()
                 LinkButton(title: "Очистить историю", icon: "trash") { app.clearHistory() }
                     .disabled(app.history.events.isEmpty)
-                Button("Готово") { dismiss() }.keyboardShortcut(.defaultAction)
+                ToolButton(title: "Готово", shortcut: .defaultAction) { dismiss() }
             }
         }
         .padding(20)
@@ -158,7 +158,7 @@ struct CleanupSheet: View {
                         ForEach(app.daws, id: \.name) { d in
                             HStack(spacing: 6) {
                                 Image(nsImage: NSWorkspace.shared.icon(forFile: d.path)).resizable().frame(width: 18, height: 18)
-                                Text(d.name).font(.system(size: 12.5, weight: .medium))
+                                Text(d.name).font(.system(size: 12.5, weight: .medium)).lineLimit(1).fixedSize()
                                 Text(d.formats.sorted().map(\.rawValue).joined(separator: " · ")).font(Theme.monoSmall).foregroundStyle(Theme.muted)
                                     .lineLimit(1).fixedSize()
                             }
@@ -188,7 +188,7 @@ struct CleanupSheet: View {
             .frame(height: 340)
             HStack {
                 Spacer()
-                Button("Готово") { dismiss() }.keyboardShortcut(.defaultAction)
+                ToolButton(title: "Готово", shortcut: .defaultAction) { dismiss() }
             }
         }
         .padding(20)

@@ -70,6 +70,14 @@ struct FormatDot: View {
     }
 }
 
+/// Единые размеры: все кнопки одной группы — одной высоты, чтобы ряд не «плыл».
+enum UI {
+    /// Кнопки действий: «Отмена», «Готово», «Удалить в Корзину», «Отметить в списке», «Обновить»…
+    static let buttonHeight: CGFloat = 30
+    /// Капсулы фильтров и меню сортировки.
+    static let chipHeight: CGFloat = 26
+}
+
 /// Мелкая кнопка как .cp в HTML.
 struct SmallButton: View {
     var title: String
@@ -117,6 +125,8 @@ struct ToolButton: View {
     var icon: String? = nil
     var pressed = false
     var busy = false
+    /// Клавиша прямо на кнопке (Esc — «Отмена», Return — «Готово»).
+    var shortcut: KeyboardShortcut? = nil
     var action: () -> Void
     @State private var hover = false
     var body: some View {
@@ -127,14 +137,15 @@ struct ToolButton: View {
                 } else if let icon {
                     Image(systemName: icon).font(.system(size: 12, weight: .medium)).frame(width: 14)
                 }
-                Text(title)
+                Text(title).lineLimit(1)
             }
-                .padding(.horizontal, 12).padding(.vertical, 6)
+                .padding(.horizontal, 12).frame(height: UI.buttonHeight)
                 .foregroundStyle(pressed ? Theme.accent : Theme.fg)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Theme.panel))
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(pressed || hover ? Theme.accent : Theme.line))
                 .contentShape(Rectangle())
         }
+        .keyboardShortcut(shortcut)
         .buttonStyle(.plain)
         .onHover { hover = $0 }
         .fixedSize()
@@ -151,9 +162,9 @@ struct DangerButton: View {
         Button(action: action) {
             HStack(spacing: 7) {
                 if let icon { Image(systemName: icon).font(.system(size: 12, weight: .semibold)) }
-                Text(title).fontWeight(.semibold)
+                Text(title).fontWeight(.semibold).lineLimit(1)
             }
-                .padding(.horizontal, 18).padding(.vertical, 8)
+                .padding(.horizontal, 16).frame(height: UI.buttonHeight)
                 .foregroundStyle(.white)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Theme.danger))
                 .opacity(disabled ? 0.5 : 1)
