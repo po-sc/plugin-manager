@@ -938,6 +938,9 @@ final class V2Tests: XCTestCase {
         XCTAssertTrue(ReleaseInfo.isNewer("v2.0.0", than: "1.10.3"))
         XCTAssertFalse(ReleaseInfo.isNewer("1.4.0", than: "1.4"))
         XCTAssertFalse(ReleaseInfo.isNewer("1.9", than: "1.10"))
+        XCTAssertTrue(ReleaseInfo.isNewer("2.0.0", than: "2.0.0-rc1"), "релиз новее своего кандидата")
+        XCTAssertFalse(ReleaseInfo.isNewer("2.0.0-beta1", than: "2.0.0"))
+        XCTAssertFalse(ReleaseInfo.isNewer("2.0.0", than: "2.0.0"))
         // Чужая ссылка вместо github.com — не качаем
         let bad = json.replacingOccurrences(of: "https://github.com/po-sc/plugin-manager/releases/download/v2.1.0/PluginManager.zip", with: "https://evil.example.com/x.zip")
         XCTAssertNil(ReleaseInfo.parse(Data(bad.utf8))?.zipURL)
@@ -956,6 +959,23 @@ final class V2Tests: XCTestCase {
         // Удалённое приложением не дублируется как «пропал»
         h.record(ScanResult(vendors: [VendorGroup(vendor: "V", plugins: [a2])]), deletedByApp: [c.id])
         XCTAssertFalse(h.events.suffix(1).contains { $0.kind == .removed })
+        // Возвращённое из Корзины через историю не записывается как новая установка
+        let before = h.events.count
+        h.events.append(HistoryEvent(date: Date().addingTimeInterval(1), kind: .restored, vendor: c.vendor, name: c.name, version: c.version))
+        h.record(ScanResult(vendors: [VendorGroup(vendor: "V", plugins: [a2, c])]), now: Date().addingTimeInterval(2))
+        XCTAssertEqual(h.events.count, before + 1, "только событие «Возвращён», без «Установлен»")
+        // Плагин на отключённом диске — не «пропал»
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("pm-off-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let link = tmp.appendingPathComponent("Plug-Ins").path
+        try? FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: "/Volumes/PM-нет-такого-диска/Plug-Ins")
+        let off = Plugin(vendor: "V", name: "Off", version: "1", bundle: link + "/Off.vst3")
+        h.record(ScanResult(vendors: [VendorGroup(vendor: "V", plugins: [a2, c, off])]))
+        let n0 = h.events.count
+        h.record(ScanResult(vendors: [VendorGroup(vendor: "V", plugins: [a2, c])]))
+        XCTAssertEqual(h.events.count, n0, "диск отключён — событий нет")
+        XCTAssertNotNil(h.last?.plugins[off.id], "и плагин помним")
     }
 
     func testVersionKeys() {
@@ -981,6 +1001,21 @@ final class V2Tests: XCTestCase {
         // С Ableton (VST3) и без VST2-only DAW — подсказка «VST2 при VST3»
         let live = DAW(name: "Ableton Live", path: "/A/Live.app", formats: [.AU, .VST2, .VST3])
         XCTAssertTrue(Cleanup.suggestions(r, daws: [live]).contains { $0.kind == .vst2WithVST3 })
+        // Плагин только в ненужном формате не предлагается (иначе исчез бы целиком)
+        let r2 = ScanResult(vendors: [VendorGroup(vendor: "V", plugins: [p("OnlyVST3", [.VST3]), p("Both", [.AU, .VST3])])])
+        XCTAssertEqual(Cleanup.suggestions(r2, daws: [logic]).first { $0.id == "unused-VST3" }?.files, ["/x/Both.VST3"])
+        // Universal Audio: Legacy — отдельная лицензия, не «старая версия»
+        let ua = ScanResult(vendors: [VendorGroup(vendor: "Universal Audio", plugins: [
+            Plugin(vendor: "Universal Audio", name: "UAD Pultec EQP-1A", formats: [.AU: ["/u/a"]]),
+            Plugin(vendor: "Universal Audio", name: "UAD Pultec EQP-1A Legacy", formats: [.AU: ["/u/b"]])])])
+        XCTAssertFalse(Cleanup.suggestions(ua, daws: [logic]).contains { $0.kind == .olderVersion })
+        // «Kontakt» без номера и «Kontakt 5» — не понять, что новее: не предлагаем
+        let k = ScanResult(vendors: [VendorGroup(vendor: "NI", plugins: [p("Kontakt", [.AU]), p("Kontakt 5", [.AU])])])
+        XCTAssertFalse(Cleanup.suggestions(k, daws: [logic]).contains { $0.kind == .olderVersion })
+        // DAW — по целым словам
+        XCTAssertTrue(DAW.matches("adobe audition 2024", "audition"))
+        XCTAssertFalse(DAW.matches("lunar", "luna"))
+        XCTAssertTrue(DAW.matches("logic pro x", "logic pro"))
     }
 
     func testHTMLReportEscapes() {

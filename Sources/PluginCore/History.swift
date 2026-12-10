@@ -29,13 +29,17 @@ public struct HistoryEvent: Codable, Identifiable, Hashable, Sendable {
         self.oldVersion = oldVersion; self.count = count; self.items = items; self.restored = restored
     }
 
-    /// Можно ли вернуть: удалено приложением, ещё не возвращено, и всё лежит в Корзине, а исходные места свободны.
-    public var canRestore: Bool {
-        kind == .deleted && !restored && !items.isEmpty && items.allSatisfy { i in
+    /// Что можно вернуть сейчас: лежит в Корзине, а исходное место свободно.
+    public var restorableItems: [Item] {
+        items.filter { i in
             guard let t = i.trashed else { return false }
             return FileManager.default.fileExists(atPath: t) && !FileManager.default.fileExists(atPath: i.original)
         }
     }
+
+    /// Можно ли вернуть: удалено приложением, ещё не возвращено, и хоть что-то из этого ещё лежит в Корзине.
+    /// (Общая папка данных могла уже вернуться с другим плагином — это не мешает вернуть остальное.)
+    public var canRestore: Bool { kind == .deleted && !restored && !restorableItems.isEmpty }
 }
 
 public struct HistoryStore: Codable, Sendable {
@@ -58,7 +62,11 @@ public struct HistoryStore: Codable, Sendable {
     public static func load(_ url: URL? = defaultURL) -> HistoryStore {
         guard let u = url, let d = try? Data(contentsOf: u) else { return HistoryStore() }
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
-        return (try? dec.decode(HistoryStore.self, from: d)) ?? HistoryStore()
+        if let h = try? dec.decode(HistoryStore.self, from: d) { return h }
+        // Не читается (повреждён или другой версии) — не затираем: откладываем копию рядом.
+        let bak = u.deletingPathExtension().appendingPathExtension("bak-\(Int(Date().timeIntervalSince1970)).json")
+        try? FileManager.default.moveItem(at: u, to: bak)
+        return HistoryStore()
     }
 
     public func save(_ url: URL? = defaultURL) {
@@ -83,12 +91,18 @@ public struct HistoryStore: Codable, Sendable {
             let c = s.components(separatedBy: "\u{1}")
             return (c.first ?? "", c.count > 1 ? c[1] : "", c.count > 2 ? c[2] : "")
         }
-        for (id, v) in cur where prev.plugins[id] == nil {
+        // Вернули из Корзины через историю после прошлого скана — это не новая установка (событие «Возвращён» уже есть).
+        let restoredKeys = Set(events.filter { $0.kind == .restored && $0.date >= prev.date }
+            .map { $0.vendor + "\u{1}" + $0.name + "\u{1}" + $0.version })
+        for (id, v) in cur where prev.plugins[id] == nil && !restoredKeys.contains(v) {
             let p = byID[id]!
             events.append(HistoryEvent(date: p.installedAt.map { min($0, now) } ?? now, kind: .installed,
                                        vendor: p.vendor, name: p.name, version: p.version))
         }
         for (id, v) in prev.plugins where cur[id] == nil && !deletedByApp.contains(id) {
+            // Папка плагина на отключённом диске (симлинк «в никуда», /Volumes без диска) — не «пропал»: помним его дальше.
+            if let bundle = id.split(separator: "|", maxSplits: 2).dropFirst(2).first.map(String.init),
+               Self.isOffline(bundle) { cur[id] = v; continue }
             let (vend, name, ver) = parts(v)
             events.append(HistoryEvent(date: now, kind: .removed, vendor: vend, name: name, version: ver))
         }
@@ -101,6 +115,24 @@ public struct HistoryStore: Codable, Sendable {
         }
         last = Snapshot(date: now, plugins: cur)
         if events.count > 5000 { events.removeFirst(events.count - 5000) }
+    }
+
+    /// Путь недоступен из-за отключённого диска: ближайшая существующая папка — битый симлинк или /Volumes/<нет диска>.
+    static func isOffline(_ path: String) -> Bool {
+        guard path.hasPrefix("/") else { return false }
+        let fm = FileManager.default
+        if path.hasPrefix("/Volumes/") {
+            let vol = "/Volumes/" + (path.dropFirst(9).split(separator: "/").first.map(String.init) ?? "")
+            if !fm.fileExists(atPath: vol) { return true }
+        }
+        var p = (path as NSString).deletingLastPathComponent
+        while p.count > 1 {
+            if (try? fm.attributesOfItem(atPath: p)) != nil {               // lstat: сам путь есть
+                return !fm.fileExists(atPath: p)                            // …а цель симлинка — нет
+            }
+            p = (p as NSString).deletingLastPathComponent
+        }
+        return false
     }
 
     public mutating func markRestored(_ id: UUID) {

@@ -329,7 +329,7 @@ struct LeftoversCallout: View {
     var body: some View {
         let total = app.leftovers.map(\.size).reduce(0, +)
         HStack(spacing: 12) {
-            Image(systemName: "shippingbox").font(.system(size: 16)).foregroundStyle(Theme.accent)
+            Image(systemName: "shippingbox.fill").font(.system(size: 16)).foregroundStyle(Theme.accent)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Найдены остатки удалённых плагинов: \(Fmt.n(app.leftovers.count, "группа", "группы", "групп")), \(Fmt.size(total))")
                     .font(.system(size: 13.5, weight: .semibold))
@@ -341,9 +341,9 @@ struct LeftoversCallout: View {
                 .help("Скрыть до следующего сканирования")
             ToolButton(title: "Посмотреть", icon: "list.bullet.rectangle") { app.openLeftovers() }
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.panel))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.accent))
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card(tint: Theme.accent, selected: true)
     }
 }
 

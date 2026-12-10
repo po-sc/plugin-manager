@@ -6,7 +6,8 @@ public struct DAW: Hashable, Sendable {
     public var path: String
     public var formats: Set<PluginFormat>
 
-    /// Известные DAW: начало имени приложения → форматы (по документации производителей).
+    /// Известные программы, которые загружают плагины: слова в имени приложения → форматы (по документации производителей).
+    /// Совпадение — по целым словам («Adobe Audition 2024» → «audition»; «Lunar» ≠ «luna»).
     static let known: [(prefixes: [String], name: String, formats: Set<PluginFormat>)] = [
         (["logic pro", "mainstage"], "Logic Pro", [.AU]),
         (["garageband"], "GarageBand", [.AU]),
@@ -27,7 +28,24 @@ public struct DAW: Hashable, Sendable {
         (["audition"], "Audition", [.AU, .VST2, .VST3]),
         (["final cut pro"], "Final Cut Pro", [.AU]),
         (["mixbus", "ardour"], "Mixbus / Ardour", [.AU, .VST2, .VST3, .CLAP]),
+        (["davinci resolve"], "DaVinci Resolve", [.AU, .VST3]),
+        (["premiere pro", "premiere"], "Premiere Pro", [.AU, .VST3]),
+        (["maschine"], "Maschine", [.AU, .VST2, .VST3]),
+        (["komplete kontrol"], "Komplete Kontrol", [.AU, .VST2, .VST3]),
+        (["gig performer"], "Gig Performer", [.AU, .VST2, .VST3]),
+        (["mpc"], "MPC", [.AU, .VST2, .VST3]),
+        (["vienna ensemble"], "Vienna Ensemble Pro", [.AU, .VST2, .VST3]),
+        (["media composer"], "Media Composer", [.AAX]),
+        (["rx"], "iZotope RX", [.AU, .VST3]),
+        (["obs"], "OBS", [.VST2]),
+        (["harrison", "samplitude", "sequoia", "acid"], "Другая DAW", [.AU, .VST2, .VST3]),
     ]
+
+    /// «adobe audition 2024» содержит «audition» как целые слова.
+    static func matches(_ name: String, _ key: String) -> Bool {
+        let n = " " + name.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ") + " "
+        return n.contains(" " + key + " ")
+    }
 
     /// Найти DAW в /Applications (и на уровень глубже, и в ~/Applications).
     public static func installed(system: String = "", home: String = NSHomeDirectory()) -> [DAW] {
@@ -43,7 +61,7 @@ public struct DAW: Hashable, Sendable {
         var out: [String: DAW] = [:]
         for a in apps {
             let n = ((a as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased()
-            for k in known where k.prefixes.contains(where: { n.hasPrefix($0) }) && out[k.name] == nil {
+            for k in known where k.prefixes.contains(where: { matches(n, $0) }) && out[k.name] == nil {
                 out[k.name] = DAW(name: k.name, path: a, formats: k.formats)
             }
         }
@@ -73,13 +91,15 @@ public enum Cleanup {
         // 1. Форматы, которые не загружает ни одна установленная DAW
         if !daws.isEmpty {
             for f in PluginFormat.allCases where !used.contains(f) {
-                let ps = plugins.filter { $0.has(f) }
+                // Только плагины, у которых есть и формат, нужный установленной DAW: тогда сам плагин останется.
+                // Если формат у плагина единственный — не предлагаем (его могла бы загружать неизвестная нам программа).
+                let ps = plugins.filter { p in p.has(f) && PluginFormat.allCases.contains { $0 != f && used.contains($0) && p.has($0) } }
                 guard !ps.isEmpty else { continue }
                 let files = ps.flatMap { $0.formats[f] ?? [] }
                 out.append(CleanupSuggestion(
                     id: "unused-\(f.rawValue)", kind: .unusedFormat,
                     title: "\(f.rawValue) не нужен ни одной DAW",
-                    detail: "Установлены: \(daws.map(\.name).joined(separator: ", ")). Ни одна не загружает \(f.rawValue) — эти файлы просто занимают место. Сами плагины в других форматах останутся.",
+                    detail: "Установлены: \(daws.map(\.name).joined(separator: ", ")). Ни одна не загружает \(f.rawValue), а у этих плагинов есть и нужный формат — сами плагины останутся. Если пользуешься другой программой с плагинами, которую я не знаю, — не убирай.",
                     files: files, pluginCount: ps.count))
             }
         }
@@ -103,6 +123,8 @@ public enum Cleanup {
         var pairs: [String] = []
         for v in r.vendors {
             var groups: [String: [(Plugin, [Int], Bool)]] = [:]
+            // Universal Audio (UAD-2): «Legacy» и прошлые версии — отдельные лицензии (часто именно они идут с железом).
+            if v.vendor.lowercased().contains("universal audio") || v.vendor.lowercased() == "uad" { continue }
             for p in v.plugins where !p.viaShell {
                 let (base, ver, legacy) = versionKey(p.name)
                 guard !base.isEmpty else { continue }
@@ -116,7 +138,9 @@ public enum Cleanup {
                 }
                 // Разные версии только если различаются номером или Legacy — иначе это разные продукты
                 let newest = sorted[0]
-                for o in sorted.dropFirst() where o.2 || compare(newest.1, o.1) > 0 {
+                // Без номера («Kontakt») с номером («Kontakt 5») не сравниваем: непонятно, что новее.
+                for o in sorted.dropFirst() where (o.2 && !newest.2 && (o.1.isEmpty || o.1 == newest.1))
+                    || (!o.1.isEmpty && !newest.1.isEmpty && compare(newest.1, o.1) > 0) {
                     older.append(o.0)
                     pairs.append("\(o.0.name) → есть \(newest.0.name)")
                 }

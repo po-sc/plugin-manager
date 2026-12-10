@@ -46,6 +46,14 @@ public struct LibraryScanner: Sendable {
 
     /// Имена установленных приложений (alnum), чтобы понять, что хозяин библиотеки — приложение (Logic Pro).
     var appNames: [String] {
+        appCache.lock.lock(); defer { appCache.lock.unlock() }
+        if let n = appCache.names { return n }
+        let n = listApps()
+        appCache.names = n
+        return n
+    }
+
+    private func listApps() -> [String] {
         var out: [String] = []
         for root in [system + "/Applications", home + "/Applications"] {
             for x in list(root) {
@@ -62,6 +70,40 @@ public struct LibraryScanner: Sendable {
         "adpak": ("Addictive Drums", "XLN Audio"), "akpak": ("Addictive Keys", "XLN Audio"), "ewi": ("Opus / Play", "EastWest"),
         "obw": ("Toontrack", "Toontrack"), "ptq": ("Pianoteq", "Modartt"), "big": ("AIR", "AIR Music Technology"),
     ]
+
+    /// Какими плагинами/программами открывается контент семейства (для подсказки «хозяин установлен?»).
+    /// Если уверенного соответствия нет — подсказку не показываем (hostInstalled = nil).
+    static let familyHosts: [String: String] = [
+        "Kontakt": "Kontakt / Komplete Kontrol / Battery / Maschine / Reaktor / Massive / FM8 / Absynth",
+        "UVI": "Falcon / UVI Workstation / UVI",
+        "Steinberg VST Sound": "Cubase / Nuendo / HALion / Groove Agent / Padshop / Retrologue / Dorico / WaveLab / Absolute",
+        "Addictive Drums": "Addictive Drums", "Addictive Keys": "Addictive Keys",
+        "Opus / Play": "Opus / Play",
+        "Toontrack": "EZdrummer / Superior Drummer / EZkeys / EZbass / EZmix",
+        "Pianoteq": "Pianoteq",
+        "AIR": "Xpand / Hybrid / Velvet / Vacuum / Strike / Structure / Loom / Mini Grand / DB-33 / Boom / Transfuser / AIR",
+        "AIR Music Technology": "Xpand / Hybrid / Velvet / Vacuum / Strike / Structure / Loom / Mini Grand / DB-33 / Boom / Transfuser / AIR",
+    ]
+
+    /// Не предлагать в Корзину слишком общие папки: корни дисков, дом, /Users/Shared, /Applications, верх /Library
+    /// и сами папки, которые пользователь добавил для поиска.
+    public static func isSafeToTrash(_ path: String, userFolders: [String] = [], home: String = NSHomeDirectory()) -> Bool {
+        let p = (path as NSString).standardizingPath
+        let comps = p.split(separator: "/").map(String.init)
+        if comps.count < 2 { return false }                                        // «/», «/Users»
+        if comps.first == "Volumes" && comps.count < 3 { return false }            // корень диска
+        let banned = ["/Users/Shared", "/Applications", "/Library", "/System", home, home + "/Library", home + "/Music",
+                      home + "/Documents", home + "/Desktop", home + "/Downloads", "/Library/Application Support", "/Library/Audio",
+                      home + "/Library/Application Support"]
+        if banned.contains(where: { ($0 as NSString).standardizingPath == p }) { return false }
+        if comps.count == 2 && comps.first == "Library" { return false }           // /Library/<что-то верхнее>
+        if userFolders.contains(where: { ($0 as NSString).standardizingPath == p }) { return false }
+        return true
+    }
+
+    /// Список приложений — один раз на сканирование.
+    private final class AppCache: @unchecked Sendable { var names: [String]?; let lock = NSLock() }
+    private let appCache = AppCache()
 
     public func scan() -> [ContentLibrary] {
         var out: [String: ContentLibrary] = [:]
@@ -103,7 +145,8 @@ public struct LibraryScanner: Sendable {
                     if let c = tag("Company", in: t) { vendor = c }
                 }
                 out.append(make(name: name, vendor: vendor, family: "Kontakt / NI", version: d["ContentVersion"] as? String,
-                                path: path, volume: vol, source: .registration, host: "Kontakt / Komplete"))
+                                path: path, volume: vol, source: .registration,
+                                host: "Kontakt", alsoHosts: Self.familyHosts["Kontakt"]))
             }
         }
         return out
@@ -123,7 +166,7 @@ public struct LibraryScanner: Sendable {
             }
             for s in subs {
                 out.append(make(name: s == "SAGE" ? "Stylus RMX" : s, vendor: "Spectrasonics", family: "STEAM",
-                                path: resolved + "/" + s, isLink: resolved != base, source: .registration, host: s))
+                                path: resolved + "/" + s, isLink: resolved != base, source: .registration, host: s == "SAGE" ? "Stylus RMX" : s))
             }
         }
         return out
@@ -190,8 +233,10 @@ public struct LibraryScanner: Sendable {
                 guard let v = d[k] as? String, v.hasPrefix("/"), v.count > 1 else { continue }
                 let name = String(x.dropLast(6).split(separator: ".").last ?? "")
                 let vendor = x.hasPrefix("com.airmusictech.") ? "AIR Music Technology" : (x.hasPrefix("com.uvi.") ? "UVI" : "Toontrack")
+                let fam = vendor == "Toontrack" ? "Toontrack" : vendor == "UVI" ? "UVI" : "AIR Music Technology"
                 out.append(make(name: name, vendor: vendor, family: vendor, path: system + v,
-                                status: lexists(system + v) ? .installed : .missing, source: .registration, host: name))
+                                status: lexists(system + v) ? .installed : .missing, source: .registration,
+                                host: name, alsoHosts: Self.familyHosts[fam]))
             }
         }
         return out
@@ -242,7 +287,8 @@ public struct LibraryScanner: Sendable {
                     let isFolderLib = m.0 == "Kontakt" || m.0 == "Toontrack"
                     let p = isFolderLib ? dir : dir + "/" + n
                     let name = isFolderLib ? (dir as NSString).lastPathComponent : (n as NSString).deletingPathExtension
-                    out.append(make(name: name, vendor: m.1, family: m.0, path: p, source: .markerScan, host: m.0))
+                    out.append(make(name: name, vendor: m.1, family: m.0, path: p, source: .markerScan,
+                                    host: Self.familyHosts[m.0]?.components(separatedBy: " / ").first, alsoHosts: Self.familyHosts[m.0]))
                     if isFolderLib { return false }  // библиотека найдена — внутрь не идём
                 }
                 return true
@@ -255,13 +301,13 @@ public struct LibraryScanner: Sendable {
 
     func make(name: String, vendor: String, family: String, version: String? = nil, path: String, isLink: Bool? = nil,
               volume: String? = nil, status: ContentLibrary.Status? = nil, source: ContentLibrary.Source,
-              isProtected: Bool = false, host: String? = nil) -> ContentLibrary {
+              isProtected: Bool = false, host: String? = nil, alsoHosts: String? = nil) -> ContentLibrary {
         let link = isLink ?? isSymlink(path)
         let vol = volume ?? volumeName(path)
         let st = status ?? (lexists(path) ? .installed : (vol != nil && !mounted(vol!) ? .offline : .missing))
         // Хозяин — плагин или приложение («Logic Pro / GarageBand»: подходит любое из перечисленных)
         let hostOK = host.map { h in
-            h.components(separatedBy: " / ").contains { part in
+            (h + (alsoHosts.map { " / " + $0 } ?? "")).components(separatedBy: " / ").contains { part in
                 let k = NameRules.alnum(part)
                 guard k.count >= 3 else { return false }
                 return plugins.contains { NameRules.alnum($0.name).hasPrefix(k) || k.hasPrefix(NameRules.alnum($0.name)) }

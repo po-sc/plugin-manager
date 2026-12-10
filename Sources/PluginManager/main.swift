@@ -57,6 +57,20 @@ if args.contains("--leftovers") || args.contains("--related") {
     }
     exit(0)
 }
+if let i = args.firstIndex(of: "--pdf"), i + 1 < args.count {
+    // Отчёт PDF без окна (тот же движок, что «Экспорт → PDF»)
+    let out = URL(fileURLWithPath: args[i + 1])
+    let r = Scanner.scan()
+    let html = HTMLReport.html(r, sizes: SizeIndex().pluginSizes(r.plugins))
+    NSApplication.shared.setActivationPolicy(.prohibited)
+    MainActor.assumeIsolated {
+        PDFMaker.shared.make(html: html, to: out) { ok in
+            print(ok ? "PDF: \(out.path)" : "PDF: не получилось")
+            exit(ok ? 0 : 1)
+        }
+    }
+    NSApplication.shared.run()
+}
 if args.contains("--json") {
     let e = JSONEncoder()
     e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]

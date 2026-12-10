@@ -29,16 +29,18 @@ struct HeaderView: View {
 
 struct SortMenu: View {
     @EnvironmentObject var app: AppState
+    /// В «Библиотеках» даты установки нет — только имя и размер.
+    var modes: [AppState.SortMode] = AppState.SortMode.allCases
     var body: some View {
         Menu {
             Picker("Сортировка", selection: $app.sortMode) {
-                ForEach(AppState.SortMode.allCases, id: \.self) { m in Text(m.title).tag(m) }
+                ForEach(modes, id: \.self) { m in Text(m.title).tag(m) }
             }
             .pickerStyle(.inline)
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "arrow.up.arrow.down").font(.system(size: 11, weight: .semibold))
-                Text(app.sortMode.title).font(.system(size: 12.5))
+                Text((modes.contains(app.sortMode) ? app.sortMode : .name).title).font(.system(size: 12.5))
             }
         }
         .menuStyle(.borderlessButton)
@@ -61,7 +63,8 @@ struct UpdateBanner: View {
             banner(icon: "arrow.down.circle.fill", tint: Theme.ok) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Доступна версия \(r.version)").font(.system(size: 13.5, weight: .semibold))
-                    Text("У тебя \(updater.currentVersion). Обновление займёт несколько секунд, приложение перезапустится.")
+                    Text("У тебя \(updater.currentVersion). " + (r.zipURL != nil && updater.canSelfInstall
+                         ? "Обновление займёт несколько секунд, приложение перезапустится." : "Откроется страница загрузки."))
                         .font(.system(size: 12)).foregroundStyle(Theme.muted)
                     if showNotes && !r.notes.isEmpty {
                         Text(r.notes).font(.system(size: 12)).foregroundStyle(Theme.fg).textSelection(.enabled)
@@ -89,7 +92,10 @@ struct UpdateBanner: View {
         case .failed(let m) where !updater.dismissed:
             banner(icon: "exclamationmark.triangle.fill", tint: Theme.danger) {
                 Text(m).font(.system(size: 12.5)).frame(maxWidth: .infinity, alignment: .leading)
-                if let r = updater.available { LinkButton(title: "Открыть страницу", icon: "safari") { updater.openPage(r) } }
+                if let r = updater.lastRelease {
+                    LinkButton(title: "Открыть страницу", icon: "safari") { updater.openPage(r) }
+                    if updater.installBlocker == nil { LinkButton(title: "Повторить", icon: "arrow.clockwise") { updater.install(r) } }
+                }
                 LinkButton(title: "Закрыть", icon: "xmark") { updater.dismissed = true }
             }
         case .upToDate where !updater.dismissed:

@@ -8,7 +8,11 @@ VERSION="${1:-}"
 if [ -z "$VERSION" ]; then
   VERSION="$(git describe --tags --exact-match 2>/dev/null | sed 's/^v//' || true)"
 fi
-VERSION="${VERSION:-1.0.0}"
+if [ -z "$VERSION" ]; then
+  # Не на теге: «последний тег-dev» (например 2.0.0-dev) — такая сборка считает себя старше релиза 2.0.0.
+  LAST="$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || true)"
+  VERSION="${LAST:-0.0.0}-dev"
+fi
 BUILD_NUMBER="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
 
 APP_NAME="Plugin Manager"

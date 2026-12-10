@@ -46,7 +46,8 @@ final class AppState: ObservableObject {
     @Published private(set) var result: ScanResult? { didSet { recount() } }
     @Published private(set) var scanning = false
     @Published private(set) var formatCounts: [PluginFormat: Int] = [:]
-    private var scanGeneration = 0
+    private(set) var scanGeneration = 0
+    var libGeneration = 0
 
     // Фильтры (запоминаются)
     @Published var query = ""
@@ -69,6 +70,7 @@ final class AppState: ObservableObject {
     @Published var showCleanup = false
     @Published private(set) var daws: [DAW] = []
     @Published private(set) var cleanup: [CleanupSuggestion] = []
+    @Published private(set) var cleanupLoading = true
     @Published private(set) var cleanupSizes: [String: Int64] = [:]
     @Published private(set) var libraries: [ContentLibrary] = []
     @Published private(set) var libSizes: [String: Int64] = [:]
@@ -76,9 +78,11 @@ final class AppState: ObservableObject {
     @Published var libraryFolders: [String] = [] { didSet { save() } }
     let sizeIndex = SizeIndex()
     func setHistory(_ h: HistoryStore) { history = h }
+    func setDeleting(_ v: Bool) { deleting = v }
     func setSizesLoading(_ v: Bool) { sizesLoading = v }
     func setPluginSizes(_ v: [String: Int64]) { pluginSizes = v }
-    func setCleanup(daws d: [DAW], suggestions s: [CleanupSuggestion], sizes z: [String: Int64]) { daws = d; cleanup = s; cleanupSizes = z }
+    func setCleanup(daws d: [DAW], suggestions s: [CleanupSuggestion]) { daws = d; cleanup = s; cleanupLoading = false }
+    func setCleanupSizes(_ z: [String: Int64]) { cleanupSizes = z }
     func setLibraries(_ v: [ContentLibrary]) { libraries = v }
     func setLibSizes(_ v: [String: Int64]) { libSizes = v }
     func setLibrariesLoading(_ v: Bool) { librariesLoading = v }

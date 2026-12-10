@@ -21,23 +21,31 @@ extension AppState {
         let plugins = r.plugins
         let idx = sizeIndex
         let folders = libraryFolders
+        let gen = scanGeneration   // результаты старого скана не перетирают новые
         setSizesLoading(true)
         Task {
             let sizes = await Task.detached(priority: .utility) { () -> [String: Int64] in
                 let s = idx.pluginSizes(plugins); idx.save(); return s
             }.value
+            guard gen == scanGeneration else { return }
             setPluginSizes(sizes)
             setSizesLoading(false)
         }
         Task {
-            let (daws, sugg, sz) = await Task.detached(priority: .utility) { () -> ([DAW], [CleanupSuggestion], [String: Int64]) in
+            // Сначала подсказки (быстро), размеры — следом
+            let (daws, sugg) = await Task.detached(priority: .utility) { () -> ([DAW], [CleanupSuggestion]) in
                 let d = DAW.installed()
-                let sg = Cleanup.suggestions(r, daws: d)
-                var z: [String: Int64] = [:]
-                for x in sg { z[x.id] = x.files.reduce(0) { $0 + idx.size(of: $1) } }
-                return (d, sg, z)
+                return (d, Cleanup.suggestions(r, daws: d))
             }.value
-            setCleanup(daws: daws, suggestions: sugg, sizes: sz)
+            guard gen == scanGeneration else { return }
+            setCleanup(daws: daws, suggestions: sugg)
+            let sz = await Task.detached(priority: .utility) { () -> [String: Int64] in
+                var z: [String: Int64] = [:]
+                for x in sugg { z[x.id] = x.files.reduce(0) { $0 + idx.size(of: $1) } }
+                return z
+            }.value
+            guard gen == scanGeneration else { return }
+            setCleanupSizes(sz)
         }
         refreshLibraries(plugins: plugins, folders: folders)
     }
@@ -46,9 +54,12 @@ extension AppState {
         let ps = plugins ?? (result?.plugins ?? [])
         let fs = folders ?? libraryFolders
         let idx = sizeIndex
+        libGeneration += 1
+        let gen = libGeneration
         setLibrariesLoading(true)
         Task {
             let libs = await Task.detached(priority: .utility) { LibraryScanner(plugins: ps, userFolders: fs).scan() }.value
+            guard gen == libGeneration else { return }
             setLibraries(libs)
             let sizes = await Task.detached(priority: .background) { () -> [String: Int64] in
                 var out: [String: Int64] = [:]
@@ -56,6 +67,7 @@ extension AppState {
                 idx.save()
                 return out
             }.value
+            guard gen == libGeneration else { return }
             setLibSizes(sizes)
             setLibrariesLoading(false)
         }
@@ -70,7 +82,9 @@ extension AppState {
         for p in plugins {
             let mine = p.ownFiles.filter { pluginFiles.contains($0) && outcome.trashed.contains($0) }
             guard !mine.isEmpty else { continue }
-            let data = (self.related[p.id] ?? []).map(\.path).filter { related.contains($0) && outcome.trashed.contains($0) }
+            // Общая папка (у нескольких удалённых плагинов) записывается один раз — к первому.
+            let data = (self.related[p.id] ?? []).map(\.path)
+                .filter { related.contains($0) && outcome.trashed.contains($0) && !usedRelated.contains($0) }
             usedRelated.formUnion(data)
             let items = (mine + data).map { HistoryEvent.Item(original: $0, trashed: outcome.locations[$0]) }
             h.events.append(HistoryEvent(kind: .deleted, vendor: p.vendor, name: p.name, version: p.version, items: items))
@@ -90,39 +104,51 @@ extension AppState {
         setHistory(h)
     }
 
-    /// Вернуть из Корзины на прежние места (системные — с паролем администратора).
+    /// Вернуть из Корзины на прежние места (системные — с паролем администратора). Возвращается всё, что ещё в Корзине
+    /// и чьё место свободно; остальное пропускается.
     func restore(_ e: HistoryEvent) {
         guard e.canRestore, !deleting else { return }
+        let items = e.restorableItems
+        setDeleting(true)
         Task {
-            var denied: [(String, String)] = []
-            for i in e.items {
-                guard let t = i.trashed else { continue }
-                do {
-                    try FileManager.default.createDirectory(atPath: (i.original as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-                    try FileManager.default.moveItem(atPath: t, toPath: i.original)
-                } catch { denied.append((t, i.original)) }
-            }
-            var ok = true
-            if !denied.isEmpty {
+            let ok = await Task.detached(priority: .userInitiated) { () -> Bool in
+                let fm = FileManager.default
+                var denied: [(String, String)] = []
+                for i in items {
+                    guard let t = i.trashed else { continue }
+                    do {
+                        try fm.createDirectory(atPath: (i.original as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+                        try fm.moveItem(atPath: t, toPath: i.original)
+                    } catch { denied.append((t, i.original)) }
+                }
+                guard !denied.isEmpty else { return true }
+                // Системные места: перенос с паролем; владелец — снова root (в Корзине файлы были отданы пользователю).
                 let q = AdminTrash.shellQuote
-                let cmd = denied.map { "/bin/mkdir -p \(q(($0.1 as NSString).deletingLastPathComponent)) && /bin/mv -f \(q($0.0)) \(q($0.1))" }
-                    .joined(separator: " && ")
+                let home = NSHomeDirectory() + "/"
+                let cmd = denied.map { t, o in
+                    "/bin/mkdir -p \(q((o as NSString).deletingLastPathComponent)) && /bin/mv -f \(q(t)) \(q(o))"
+                        + (o.hasPrefix(home) ? "" : " && /usr/sbin/chown -R root:wheel \(q(o))")
+                }.joined(separator: " && ")
                 let p = Process()
                 p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
                 p.arguments = ["-e", AdminTrash.appleScript(shellCommand: cmd)]
                 p.standardError = FileHandle.nullDevice
-                try? p.run(); p.waitUntilExit()
-                ok = p.terminationStatus == 0
-            }
-            let back = e.items.filter { FileManager.default.fileExists(atPath: $0.original) }.count
+                do { try p.run() } catch { return false }
+                p.waitUntilExit()
+                return p.terminationStatus == 0
+            }.value
+            setDeleting(false)
+            let back = items.filter { FileManager.default.fileExists(atPath: $0.original) }
             var h = history
-            if back == e.items.count {
-                h.markRestored(e.id)
+            if !back.isEmpty {
                 h.events.append(HistoryEvent(kind: .restored, vendor: e.vendor, name: e.name, version: e.version,
-                                             items: e.items.map { .init(original: $0.original, trashed: nil) }))
+                                             items: back.map { .init(original: $0.original, trashed: nil) }))
+            }
+            if e.items.allSatisfy({ FileManager.default.fileExists(atPath: $0.original) }) { h.markRestored(e.id) }
+            if back.count == items.count {
                 done = DoneMessage(text: "Возвращено: \(e.name)", isError: false, detail: "Перезапусти DAW, чтобы она снова увидела плагин.")
             } else {
-                done = DoneMessage(text: "Вернул не всё: \(back) из \(e.items.count).", isError: true,
+                done = DoneMessage(text: "Вернул не всё: \(back.count) из \(items.count).", isError: true,
                                    detail: ok ? nil : "Ввод пароля отменён или нет прав.")
             }
             h.save()
@@ -132,6 +158,12 @@ extension AppState {
     }
 
     func clearHistory() {
+        let a = NSAlert()
+        a.messageText = "Очистить историю?"
+        a.informativeText = "Удалённое через приложение после этого нельзя будет вернуть отсюда — только вручную из Корзины."
+        a.addButton(withTitle: "Очистить")
+        a.addButton(withTitle: "Отмена")
+        guard a.runModal() == .alertFirstButtonReturn else { return }
         var h = HistoryStore()
         h.last = history.last
         h.save()
@@ -145,6 +177,10 @@ extension AppState {
         let known = Set(vendors.flatMap(\.plugins).flatMap(\.ownFiles))
         let files = Set(s.files).intersection(known)
         selection.formUnion(files)
+        // Чтобы отметки было видно: сбрасываем фильтры и раскрываем вендоров с отмеченными плагинами.
+        resetFilters()
+        let touched = vendors.filter { v in v.plugins.contains { !files.isDisjoint(with: $0.ownFiles) } }.map(\.vendor)
+        expandedVendors.formUnion(touched)
         showCleanup = false
         mode = .plugins
         done = nil
@@ -174,7 +210,7 @@ extension AppState {
 
     /// Библиотеку — только поштучно, с подтверждением, через обычную Корзину.
     func trashLibrary(_ l: ContentLibrary) {
-        guard !l.isProtected, l.status == .installed else { return }
+        guard canTrash(l), !deleting else { return }
         let a = NSAlert()
         a.messageText = "Удалить «\(l.name)» в Корзину?"
         a.informativeText = "\(l.path)\n\(libSizes[l.path].map(Fmt.size) ?? "")\n\nЕсли библиотека зарегистрирована в Native Access или похожем менеджере, там она останется в списке."
@@ -182,8 +218,10 @@ extension AppState {
         a.addButton(withTitle: "Отмена")
         a.alertStyle = .warning
         guard a.runModal() == .alertFirstButtonReturn else { return }
+        setDeleting(true)
         Task {
             let outcome = await Trasher.trash(plugin: [], related: [l.path])
+            setDeleting(false)
             if outcome.failed.isEmpty {
                 var h = history
                 h.events.append(HistoryEvent(kind: .deleted, vendor: l.vendor, name: "Библиотека: " + l.name,
@@ -198,6 +236,11 @@ extension AppState {
     }
 
     var librariesTotal: Int64 { libSizes.values.reduce(0, +) }
+
+    /// Можно ли предлагать «В Корзину»: не системная, на месте и не «слишком общая» папка (корень диска, дом, /Users/Shared…).
+    func canTrash(_ l: ContentLibrary) -> Bool {
+        !l.isProtected && l.status == .installed && LibraryScanner.isSafeToTrash(l.path, userFolders: libraryFolders)
+    }
 
     // MARK: Отчёт
 
@@ -227,37 +270,128 @@ extension AppState {
     }
 }
 
-/// HTML → PDF (A4, постранично) через WKWebView.
+/// HTML → PDF A4. Печать WKWebView вне окна через `NSPrintOperation.run()` не разбивает на страницы
+/// (в 2.0-WIP она писала страницы без конца — сотни МБ), а `createPDF` не делает страницу выше 14 400 pt
+/// (длинный отчёт обрезался). Поэтому: страница сама сообщает границы строк/блоков, по ним режем документ
+/// на куски высотой с лист A4, каждый кусок снимаем отдельным `createPDF` и кладём на свой лист.
 @MainActor
 final class PDFMaker: NSObject, WKNavigationDelegate {
     static let shared = PDFMaker()
+    nonisolated static let cssWidth: CGFloat = 820
+    nonisolated static let a4 = CGSize(width: 595, height: 842)
+    nonisolated static let margin: CGFloat = 28
     private var web: WKWebView?
     private var completion: ((Bool) -> Void)?
     private var target: URL?
+    private var watchdog: Task<Void, Never>?
 
     func make(html: String, to url: URL, completion: @escaping (Bool) -> Void) {
-        let w = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 1200))
+        guard web == nil else { completion(false); return }
+        let w = WKWebView(frame: NSRect(x: 0, y: 0, width: Self.cssWidth, height: 1000))
+        w.appearance = NSAppearance(named: .aqua)   // PDF всегда светлый
         w.navigationDelegate = self
         web = w; self.completion = completion; target = url
-        w.loadHTMLString(html, baseURL: nil)
+        let page = html.replacingOccurrences(of: "</head>", with: "<style>body{padding:8px 4px;background:#fff}</style></head>")
+        w.loadHTMLString(page, baseURL: nil)
+        watchdog = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 90_000_000_000)
+            if !Task.isCancelled { self?.dbg("timeout"); self?.finish(false) }
+        }
+    }
+
+    private func dbg(_ m: String) {
+        if ProcessInfo.processInfo.environment["PM_PDF_DEBUG"] != nil { FileHandle.standardError.write(Data(("[pdf] " + m + "\n").utf8)) }
+    }
+
+    private func finish(_ ok: Bool) {
+        guard let c = completion else { return }
+        completion = nil; watchdog?.cancel(); watchdog = nil; web = nil; target = nil
+        c(ok)
     }
 
     nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        Task { @MainActor in
-            guard let url = target else { return }
-            let info = NSPrintInfo(dictionary: [.jobSavingURL: url])
-            info.jobDisposition = .save
-            info.paperSize = NSSize(width: 595, height: 842)
-            info.topMargin = 28; info.bottomMargin = 28; info.leftMargin = 24; info.rightMargin = 24
-            info.horizontalPagination = .fit
-            info.verticalPagination = .automatic
-            let op = webView.printOperation(with: info)
-            op.showsPrintPanel = false
-            op.showsProgressPanel = false
-            op.view?.frame = NSRect(x: 0, y: 0, width: 900, height: 1200)
-            let ok = op.run()
-            completion?(ok && FileManager.default.fileExists(atPath: url.path))
-            web = nil; completion = nil
+        Task { @MainActor in await self.render(webView) }
+    }
+    nonisolated func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        Task { @MainActor in self.finish(false) }
+    }
+    nonisolated func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        Task { @MainActor in self.finish(false) }
+    }
+
+    private func render(_ w: WKWebView) async {
+        guard target != nil else { return }
+        // Растягиваем окно просмотра на весь документ и даём WebKit перерисоваться, потом меряем.
+        // (requestAnimationFrame в WKWebView без окна не срабатывает — поэтому пауза.)
+        guard let h0 = try? await w.evaluateJavaScript("document.documentElement.scrollHeight") as? NSNumber else { finish(false); return }
+        w.frame.size.height = CGFloat(h0.doubleValue)
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        let js = """
+        (() => { const b = []; document.querySelectorAll('tr,.vh,.vendor,h1,h2,.sub,.tiles,.foot').forEach(e => {
+          const r = e.getBoundingClientRect(); b.push(r.top + scrollY, r.bottom + scrollY) });
+          return JSON.stringify({ h: document.documentElement.scrollHeight, b }) })()
+        """
+        guard let s = try? await w.evaluateJavaScript(js) as? String, let d = s.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+              let height = (obj["h"] as? NSNumber).map({ CGFloat($0.doubleValue) }), height > 0 else { finish(false); return }
+        if abs(w.frame.height - height) > 0.5 { w.frame.size.height = height }
+        let slices = Self.slices(height: height, breaks: ((obj["b"] as? [NSNumber]) ?? []).map { CGFloat($0.doubleValue) })
+        dbg("height \(height), \(slices.count) pages")
+        var pages: [Data] = []
+        for r in slices {
+            let cfg = WKPDFConfiguration()
+            cfg.rect = CGRect(x: 0, y: r.lowerBound, width: Self.cssWidth, height: r.upperBound - r.lowerBound)
+            let data: Data? = await withCheckedContinuation { cont in
+                w.createPDF(configuration: cfg) { result in cont.resume(returning: try? result.get()) }
+            }
+            guard let data, target != nil else { finish(false); return }
+            pages.append(data)
         }
+        guard let url = target else { return }
+        finish(Self.compose(pages, to: url))
+    }
+
+    /// Куски документа (в CSS px) высотой не больше листа; разрез — по ближайшей границе блока в нижней половине листа.
+    nonisolated static func slices(height: CGFloat, breaks: [CGFloat]) -> [Range<CGFloat>] {
+        let scale = (a4.width - 2 * margin) / cssWidth
+        let sliceH = (a4.height - 2 * margin) / scale
+        let cuts = Array(Set(breaks)).sorted()
+        var out: [Range<CGFloat>] = [], top: CGFloat = 0
+        while top < height - 1, out.count < 2000 {
+            var bottom = min(top + sliceH, height)
+            if bottom < height, let c = cuts.last(where: { $0 > top + sliceH * 0.5 && $0 <= top + sliceH }) { bottom = c }
+            out.append(top..<bottom); top = bottom
+        }
+        return out
+    }
+
+    /// Кладёт снимки кусков на листы A4 (сверху, по ширине поля).
+    nonisolated static func compose(_ pages: [Data], to url: URL) -> Bool {
+        guard !pages.isEmpty else { return false }
+        let tmp = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).pdf")
+        var mb = CGRect(origin: .zero, size: a4)
+        guard let ctx = CGContext(tmp as CFURL, mediaBox: &mb, nil) else { return false }
+        for data in pages {
+            guard let prov = CGDataProvider(data: data as CFData), let doc = CGPDFDocument(prov), let page = doc.page(at: 1) else {
+                ctx.closePDF(); try? FileManager.default.removeItem(at: tmp); return false
+            }
+            let box = page.getBoxRect(.mediaBox)
+            let scale = (a4.width - 2 * margin) / max(box.width, 1)
+            ctx.beginPDFPage(nil)
+            ctx.saveGState()
+            ctx.translateBy(x: margin, y: a4.height - margin - box.height * scale)
+            ctx.scaleBy(x: scale, y: scale)
+            ctx.translateBy(x: -box.minX, y: -box.minY)
+            ctx.clip(to: box)
+            ctx.drawPDFPage(page)
+            ctx.restoreGState()
+            ctx.endPDFPage()
+        }
+        ctx.closePDF()
+        do {
+            if FileManager.default.fileExists(atPath: url.path) { _ = try FileManager.default.replaceItemAt(url, withItemAt: tmp) }
+            else { try FileManager.default.moveItem(at: tmp, to: url) }
+            return true
+        } catch { try? FileManager.default.removeItem(at: tmp); return false }
     }
 }

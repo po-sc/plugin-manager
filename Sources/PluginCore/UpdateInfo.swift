@@ -35,14 +35,19 @@ public struct ReleaseInfo: Equatable, Sendable {
         return s
     }
 
-    /// Новее ли `a`, чем `b` (по числам: 2.0.0 > 1.10.3 > 1.9).
+    /// Новее ли `a`, чем `b` (по числам: 2.0.0 > 1.10.3 > 1.9). Суффикс («2.0.0-beta1») — раньше той же версии без него.
     public static func isNewer(_ a: String, than b: String) -> Bool {
-        let pa = normalize(a).split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
-        let pb = normalize(b).split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+        func split(_ v: String) -> ([Int], Bool) {
+            let n = normalize(v)
+            let core = n.prefix { $0.isNumber || $0 == "." }
+            let nums = core.split(separator: ".").compactMap { Int($0) }
+            return (nums, core.count < n.count)   // есть суффикс → пре-релиз
+        }
+        let (pa, sa) = split(a), (pb, sb) = split(b)
         for i in 0..<max(pa.count, pb.count) {
             let x = i < pa.count ? pa[i] : 0, y = i < pb.count ? pb[i] : 0
             if x != y { return x > y }
         }
-        return false
+        return sb && !sa   // 2.0.0 новее 2.0.0-rc1
     }
 }

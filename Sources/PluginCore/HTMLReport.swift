@@ -14,6 +14,11 @@ public enum HTMLReport {
             if d >= 1e6 { return String(format: "%.1f МБ", d / 1e6) }
             return x > 0 ? "\(max(1, Int(d / 1e3))) КБ" : "—"
         }
+        func n(_ x: Int, _ one: String, _ few: String, _ many: String) -> String {
+            let m10 = x % 10, m100 = x % 100
+            let w = (m10 == 1 && m100 != 11) ? one : ((2...4).contains(m10) && !(12...14).contains(m100)) ? few : many
+            return "\(x) \(w)"
+        }
         let df = DateFormatter(); df.locale = Locale(identifier: "ru_RU"); df.dateFormat = "d MMMM yyyy, HH:mm"
         let dd = DateFormatter(); dd.locale = Locale(identifier: "ru_RU"); dd.dateFormat = "dd.MM.yyyy"
         let total = r.plugins.reduce(Int64(0)) { $0 + (sizes[$1.id] ?? 0) }
@@ -47,7 +52,7 @@ public enum HTMLReport {
         @media print{body{padding:0;background:#fff}.vendor,.tile{border-color:#ddd}}
         </style></head><body><div class="wrap">
         <h1>Плагины на Mac</h1>
-        <p class="sub">Отчёт от \(esc(df.string(from: date))) · \(r.vendors.count) вендоров · \(r.pluginCount) плагинов · \(size(total))</p>
+        <p class="sub">Отчёт от \(esc(df.string(from: date))) · \(n(r.vendors.count, "вендор", "вендора", "вендоров")) · \(n(r.pluginCount, "плагин", "плагина", "плагинов")) · \(size(total))</p>
         <div class="tiles"><div class="tile"><div class="k">Всего</div><div class="v">\(r.pluginCount)</div></div>
         """
         for (f, n) in counts { h += "<div class=\"tile\" style=\"--c:var(--\(f.rawValue))\"><div class=\"k\">\(f.rawValue)</div><div class=\"v\">\(n)</div></div>" }

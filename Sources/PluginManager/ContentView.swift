@@ -15,6 +15,7 @@ struct ContentView: View {
                 PluginListView()
                     .padding(.horizontal, 20)
             } else {
+                UpdateBanner().padding(.horizontal, 20).padding(.top, 12)
                 LibrariesView()
             }
         }

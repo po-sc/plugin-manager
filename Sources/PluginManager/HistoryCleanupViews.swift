@@ -57,6 +57,16 @@ struct HistorySheet: View {
                 }
             }
             .frame(height: 420)
+            if app.deleting {
+                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Возвращаю из Корзины…") }
+                    .font(.system(size: 12.5)).foregroundStyle(Theme.muted)
+            } else if let d = app.done {
+                HStack(spacing: 8) {
+                    Image(systemName: d.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .foregroundStyle(d.isError ? Theme.danger : Theme.ok)
+                    Text(d.text + (d.detail.map { " " + $0 } ?? "")).font(.system(size: 12.5))
+                }
+            }
             HStack {
                 Text("Хранится на этом Маке: ~/Library/Application Support/Plugin Manager").font(.system(size: 11)).foregroundStyle(Theme.muted)
                 Spacer()
@@ -67,6 +77,7 @@ struct HistorySheet: View {
         }
         .padding(20)
         .frame(width: 760)
+        .onAppear { if !app.deleting { app.done = nil } }
     }
 
     func dayTitle(_ d: Date) -> String {
@@ -86,7 +97,7 @@ struct HistoryRow: View {
         case .firstScan: return ("sparkles", Theme.accent, "Первое сканирование: \(Fmt.n(event.count ?? 0, "плагин", "плагина", "плагинов"))")
         case .installed: return ("plus.circle.fill", Theme.ok, "Установлен \(event.name)")
         case .removed: return ("minus.circle.fill", Theme.muted, "Пропал \(event.name) (удалён не через приложение)")
-        case .updated: return ("arrow.up.circle.fill", Theme.color(.AU), "Обновлён \(event.name): \(event.oldVersion ?? "?") → \(event.version)")
+        case .updated: return ("arrow.up.circle.fill", Theme.color(.AU), "Обновлён \(event.name): \(event.oldVersion.flatMap { $0.isEmpty ? nil : $0 } ?? "?") → \(event.version)")
         case .deleted: return ("trash.circle.fill", Theme.danger, event.restored ? "Удалён \(event.name) — возвращён" : "Удалён в Корзину: \(event.name)")
         case .restored: return ("arrow.uturn.backward.circle.fill", Theme.ok, "Возвращён \(event.name)")
         }
@@ -112,7 +123,9 @@ struct HistoryRow: View {
                     ToolButton(title: "Вернуть", icon: "arrow.uturn.backward") { app.restore(event) }
                         .help("Вернуть из Корзины на прежние места")
                 } else {
-                    Text("уже не в Корзине").font(.system(size: 11)).foregroundStyle(Theme.muted)
+                    Text(event.items.contains { $0.trashed == nil } && event.items.allSatisfy { $0.trashed == nil }
+                         ? "место в Корзине неизвестно" : "уже не в Корзине или место занято")
+                        .font(.system(size: 11)).foregroundStyle(Theme.muted)
                 }
             }
         }
@@ -136,7 +149,9 @@ struct CleanupSheet: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Твои DAW").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.muted)
-                if app.daws.isEmpty {
+                if app.cleanupLoading {
+                    HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Ищу DAW…") }.font(.system(size: 12)).foregroundStyle(Theme.muted)
+                } else if app.daws.isEmpty {
                     Text("Не нашёл ни одной DAW в «Программах» — подсказки по форматам выключены.").font(.system(size: 12)).foregroundStyle(Theme.muted)
                 } else {
                     HStack(spacing: 8) {
@@ -153,7 +168,10 @@ struct CleanupSheet: View {
                 }
             }
             ScrollView {
-                if app.cleanup.isEmpty {
+                if app.cleanupLoading {
+                    HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Смотрю, что можно убрать…") }
+                        .foregroundStyle(Theme.muted).frame(maxWidth: .infinity).padding(.top, 30)
+                } else if app.cleanup.isEmpty {
                     VStack(spacing: 8) {
                         Image(systemName: "checkmark.seal").font(.system(size: 28)).foregroundStyle(Theme.ok)
                         Text("Убирать нечего — всё, что установлено, используется.").foregroundStyle(Theme.muted)

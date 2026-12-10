@@ -2,7 +2,10 @@ import Foundation
 
 /// Размеры файлов и папок с кэшем на диске: пересчитываем только то, что изменилось (по дате изменения).
 public final class SizeIndex: @unchecked Sendable {
-    struct Entry: Codable { var mtime: Double; var size: Int64 }
+    /// `at` — когда посчитано. Папка может измениться глубоко внутри без смены своей даты (пакеты Logic, загрузки Kontakt),
+    /// поэтому размер папки пересчитываем не реже раза в 12 часов.
+    struct Entry: Codable { var mtime: Double; var size: Int64; var at: Double? }
+    static let folderTTL: Double = 12 * 3600
 
     private var entries: [String: Entry] = [:]
     private let lock = NSLock()
@@ -22,12 +25,17 @@ public final class SizeIndex: @unchecked Sendable {
 
     /// Размер пути (из кэша, если дата изменения та же).
     public func size(of path: String) -> Int64 {
-        let mtime = ((try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let attrs = try? FileManager.default.attributesOfItem(atPath: path)
+        let mtime = (attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let bundleExt: Set<String> = ["component", "vst3", "vst", "aaxplugin", "clap", "bundle", "app", "lunacomponent"]
+        let isDir = (attrs?[.type] as? FileAttributeType) == .typeDirectory
+            && !bundleExt.contains((path as NSString).pathExtension.lowercased())
+        let now = Date().timeIntervalSince1970
         lock.lock()
-        if let e = entries[path], e.mtime == mtime { lock.unlock(); return e.size }
+        if let e = entries[path], e.mtime == mtime, !isDir || now - (e.at ?? 0) < Self.folderTTL { lock.unlock(); return e.size }
         lock.unlock()
         let s = RelatedFinder.size(of: path)
-        lock.lock(); entries[path] = Entry(mtime: mtime, size: s); lock.unlock()
+        lock.lock(); entries[path] = Entry(mtime: mtime, size: s, at: now); lock.unlock()
         return s
     }
 

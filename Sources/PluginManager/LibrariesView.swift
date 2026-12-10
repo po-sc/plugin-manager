@@ -27,9 +27,9 @@ struct LibrariesView: View {
                 HStack(spacing: 10) {
                     LibTile(key: "Библиотеки", value: "\(app.libraries.count)", hint: Fmt.n(Set(app.libraries.map(\.vendor)).count, "вендор", "вендора", "вендоров"),
                             icon: "books.vertical.fill", tint: nil)
-                    LibTile(key: "Место", value: app.libSizes.isEmpty ? "…" : Fmt.size(app.librariesTotal),
+                    LibTile(key: "Место", value: app.librariesLoading && app.libSizes.isEmpty ? "…" : Fmt.size(app.librariesTotal),
                             hint: app.librariesLoading ? "считаю…" : "на подключённых дисках", icon: "internaldrive.fill", tint: Theme.accent)
-                    let offline = app.libraries.filter { $0.status != .installed }.count
+                    let offline = app.libraries.filter { $0.status == .offline }.count
                     LibTile(key: "Не в сети", value: "\(offline)", hint: offline == 0 ? "все диски на месте" : "диск не подключён",
                             icon: "externaldrive.badge.xmark", tint: offline == 0 ? Theme.ok : Theme.danger)
                 }
@@ -48,7 +48,7 @@ struct LibrariesView: View {
                         .help(f)
                     }
                     Spacer()
-                    SortMenu()
+                    SortMenu(modes: [.name, .size])
                 }
                 Text(app.librariesLoading ? "Ищу библиотеки…" : "Найдено по регистрациям вендоров (Native Instruments, Spectrasonics, Apple, AIR…), стандартным папкам и файлам библиотек. Библиотеки Apple можно только показать.")
                     .font(.system(size: 12)).foregroundStyle(Theme.muted)
@@ -165,11 +165,12 @@ struct LibraryRow: View {
                 .font(Theme.mono).foregroundStyle(Theme.muted).frame(minWidth: 70, alignment: .trailing)
             IconButton(systemImage: "folder", help: "Показать в Finder") { Finder.reveal(lib.path) }
                 .disabled(lib.status != .installed)
-            IconButton(systemImage: "trash", help: lib.isProtected ? "Системную библиотеку Apple удалять нельзя" : "Удалить в Корзину…") {
+            IconButton(systemImage: "trash", help: lib.isProtected ? "Системную библиотеку Apple удалять нельзя"
+                       : !app.canTrash(lib) && lib.status == .installed ? "Слишком общая папка — удали нужное вручную в Finder" : "Удалить в Корзину…") {
                 app.trashLibrary(lib)
             }
-            .disabled(lib.isProtected || lib.status != .installed || app.deleting)
-            .opacity(lib.isProtected ? 0.35 : 1)
+            .disabled(!app.canTrash(lib) || app.deleting)
+            .opacity(app.canTrash(lib) ? 1 : 0.35)
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
         .background(hover ? Theme.accent.opacity(0.05) : .clear)

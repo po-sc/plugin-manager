@@ -29,11 +29,24 @@ final class Updater: ObservableObject {
     var canSelfInstall: Bool { Bundle.main.bundlePath.hasSuffix(".app") }
 
     var available: ReleaseInfo? { if case .available(let r) = state { return r }; return nil }
+    /// Последний найденный релиз — чтобы и после ошибки показать «Открыть страницу» / «Повторить».
+    @Published private(set) var lastRelease: ReleaseInfo?
+
+    /// Почему заменить себя нельзя (или nil — можно). Проверяем ДО скачивания.
+    var installBlocker: String? {
+        let current = Bundle.main.bundlePath
+        guard canSelfInstall else { return "приложение запущено не из .app" }
+        if current.contains("/AppTranslocation/") {
+            return "macOS запустила приложение из временной папки. Перенеси «Plugin Manager» в «Программы», открой оттуда и обнови снова"
+        }
+        let parent = (current as NSString).deletingLastPathComponent
+        if !FileManager.default.isWritableFile(atPath: parent) { return "нет прав на запись в «\(parent)» — скачай новую версию со страницы и перетащи вручную" }
+        return nil
+    }
 
     /// manual = по команде меню: показываем и «у тебя последняя версия», и пропущенную версию.
     func check(manual: Bool = false) {
-        if case .checking = state { return }
-        if case .downloading = state { return }
+        switch state { case .checking, .downloading, .installing: return; default: break }
         state = .checking
         Task {
             do {
@@ -48,6 +61,7 @@ final class Updater: ObservableObject {
                 let skipped = UserDefaults.standard.string(forKey: skipKey)
                 if ReleaseInfo.isNewer(r.version, than: currentVersion) && (manual || skipped != r.version) {
                     dismissed = false
+                    lastRelease = r
                     state = .available(r)
                 } else {
                     state = manual ? .upToDate : .idle
@@ -68,6 +82,10 @@ final class Updater: ObservableObject {
     /// Скачать, распаковать, проверить и заменить приложение; затем перезапуститься.
     func install(_ r: ReleaseInfo) {
         guard let zipURL = r.zipURL, canSelfInstall else { openPage(r); return }
+        switch state { case .downloading, .installing: return; default: break }
+        lastRelease = r
+        if AppState.busyDeleting { state = .failed("Сейчас идёт перенос в Корзину — обнови, когда он закончится"); dismissed = false; return }
+        if let b = installBlocker { state = .failed("Не получилось обновиться: \(b)."); dismissed = false; return }
         state = .downloading(0)
         Task {
             do {
@@ -77,8 +95,10 @@ final class Updater: ObservableObject {
                 try await download(zipURL, to: zip)
                 state = .installing
                 let newApp = try await unpack(zip, in: tmp)
-                try replaceAndRelaunch(with: newApp)
+                try await replaceAndRelaunch(with: newApp)
+                try? FileManager.default.removeItem(at: tmp)
             } catch {
+                dismissed = false
                 state = .failed("Не получилось обновиться: \(error.localizedDescription)")
             }
         }
@@ -103,7 +123,8 @@ final class Updater: ObservableObject {
         try h.write(contentsOf: buf)
     }
 
-    /// ditto -x -k, затем проверка: это наш бандл (тот же bundle id) и подпись цела.
+    /// ditto -x -k, затем проверка: это наш бандл (тот же bundle id) и подпись не повреждена.
+    /// (Подпись ad-hoc: подлинность обеспечивают HTTPS и проверка, что архив — из релизов этого репозитория.)
     private func unpack(_ zip: URL, in dir: URL) async throws -> URL {
         let out = dir.appendingPathComponent("unpacked")
         try await run("/usr/bin/ditto", ["-x", "-k", zip.path, out.path])
@@ -117,19 +138,30 @@ final class Updater: ObservableObject {
         return app
     }
 
-    /// Скрипт-помощник ждёт выхода приложения, заменяет бандл и открывает новую версию.
-    private func replaceAndRelaunch(with newApp: URL) throws {
+    /// Новая версия копируется рядом со старой (тот же диск — замена двумя переименованиями), затем скрипт-помощник
+    /// ждёт выхода приложения, меняет бандлы местами и открывает новую версию. Если замена не удалась — возвращает старую.
+    private func replaceAndRelaunch(with newApp: URL) async throws {
         let current = Bundle.main.bundlePath
-        let parent = (current as NSString).deletingLastPathComponent
-        guard FileManager.default.isWritableFile(atPath: parent) else {
-            throw err("нет прав на запись в «\(parent)» — перетащи новую версию вручную")
+        let staged = current + ".new", backup = current + ".old"
+        try? FileManager.default.removeItem(atPath: staged)
+        try await run("/usr/bin/ditto", [newApp.path, staged])
+        guard !AppState.busyDeleting else {
+            try? FileManager.default.removeItem(atPath: staged)
+            throw err("начался перенос в Корзину — обнови, когда он закончится")
         }
         let q = AdminTrash.shellQuote
-        let backup = current + ".old"
         let script = """
         while /bin/kill -0 \(ProcessInfo.processInfo.processIdentifier) 2>/dev/null; do /bin/sleep 0.2; done
         /bin/rm -rf \(q(backup))
-        /bin/mv \(q(current)) \(q(backup)) && /bin/mv \(q(newApp.path)) \(q(current)) && /bin/rm -rf \(q(backup)) || /bin/mv \(q(backup)) \(q(current))
+        if /bin/mv \(q(current)) \(q(backup)); then
+          if /bin/mv \(q(staged)) \(q(current)); then
+            /bin/rm -rf \(q(backup))
+          else
+            /bin/rm -rf \(q(current)); /bin/mv \(q(backup)) \(q(current)); /bin/rm -rf \(q(staged))
+          fi
+        else
+          /bin/rm -rf \(q(staged))
+        fi
         /usr/bin/open \(q(current))
         """
         let p = Process()
