@@ -202,7 +202,7 @@ struct CardShape: Shape {
     var bottom: Bool
     /// closed — для заливки; иначе контур без внутренних горизонтальных линий.
     var closed: Bool
-    var r: CGFloat = 8
+    var r: CGFloat = 12
 
     func path(in rect: CGRect) -> Path {
         let rect = closed ? rect : rect.insetBy(dx: 0.5, dy: 0)

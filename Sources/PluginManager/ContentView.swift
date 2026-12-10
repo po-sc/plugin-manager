@@ -4,30 +4,71 @@ import AppKit
 
 struct ContentView: View {
     @EnvironmentObject var app: AppState
+    @EnvironmentObject var updater: Updater
 
     var body: some View {
         VStack(spacing: 0) {
-            HeaderView()
-                .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 8)
-            Rectangle().fill(Theme.line).frame(height: 1)
-            PluginListView()
-                .padding(.horizontal, 20)
+            if app.mode == .plugins {
+                HeaderView()
+                    .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 8)
+                Rectangle().fill(Theme.line).frame(height: 1)
+                PluginListView()
+                    .padding(.horizontal, 20)
+            } else {
+                LibrariesView()
+            }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { SelectionBar() }
         .background(Theme.bg)
-        .frame(minWidth: 900, minHeight: 560)
+        .frame(minWidth: 960, minHeight: 600)
         .toolbarBackground(Theme.bg, for: .windowToolbar)
         .navigationTitle("Плагины на Mac")
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                if app.scanning { ProgressView().controlSize(.small).help("Сканирую…") }
+            ToolbarItem(placement: .principal) {
+                Picker("Раздел", selection: $app.mode) {
+                    Label("Плагины", systemImage: "puzzlepiece.extension").tag(AppState.Mode.plugins)
+                    Label("Библиотеки", systemImage: "books.vertical").tag(AppState.Mode.libraries)
+                }
+                .pickerStyle(.segmented)
+                .labelStyle(.titleAndIcon)
+                .frame(width: 260)
+                .help("Плагины или звуковые библиотеки")
+            }
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button { app.showCleanup = true } label: {
+                    Label(app.cleanup.isEmpty ? "Очистка" : "Очистка (\(app.cleanup.count))", systemImage: "wand.and.stars")
+                }
+                .help("Что можно убрать: форматы, которые не нужны твоим DAW, старые версии")
+                .disabled(app.result == nil || app.deleting)
+                Button { app.showHistory = true } label: { Label("История", systemImage: "clock.arrow.circlepath") }
+                    .help("Что установлено, обновлено и удалено — с возможностью вернуть")
+                Menu {
+                    Button("Отчёт PDF…") { app.export(.pdf) }
+                    Button("Отчёт HTML…") { app.export(.html) }
+                    Divider()
+                    Button("Таблица CSV (Excel, Numbers)…") { app.export(.csv) }
+                } label: { Label("Экспорт", systemImage: "square.and.arrow.up") }
+                .help("Сохранить список плагинов (⌘E — CSV)")
+                .disabled(!app.canExport)
+                Button { app.rescan() } label: {
+                    if app.scanning { ProgressView().controlSize(.small) } else { Label("Пересканировать", systemImage: "arrow.clockwise") }
+                }
+                .help("Пересканировать (⌘R)")
+                .disabled(!app.canRescan)
             }
         }
-        .searchable(text: $app.query, placement: .toolbar, prompt: "Поиск по вендору или плагину")
+        .searchable(text: $app.query, placement: .toolbar, prompt: app.mode == .plugins ? "Поиск по вендору или плагину" : "Поиск библиотеки")
         .sheet(isPresented: $app.showConfirm, onDismiss: { app.withRelated = false }) { ConfirmSheet().environmentObject(app) }
         .sheet(isPresented: $app.showLeftovers) { LeftoversSheet().environmentObject(app) }
+        .sheet(isPresented: $app.showHistory) { HistorySheet().environmentObject(app) }
+        .sheet(isPresented: $app.showCleanup) { CleanupSheet().environmentObject(app) }
         .onChange(of: app.focusSearchTick) { _ in focusToolbarSearch() }
-        .onAppear { if app.result == nil { app.rescan() } }
+        .onChange(of: app.result?.scannedAt) { _ in VendorIcons.shared.load(app.vendors) }
+        .onAppear {
+            if app.result == nil { app.rescan() }
+            updater.check()
+        }
+        .animation(.easeOut(duration: 0.18), value: app.mode)
     }
 }
 

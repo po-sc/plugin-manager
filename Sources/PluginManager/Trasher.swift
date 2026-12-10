@@ -4,6 +4,8 @@ import PluginCore
 
 struct TrashOutcome {
     var trashed: [String] = []
+    /// Исходный путь → где он теперь в Корзине (для «Вернуть» в истории).
+    var locations: [String: String] = [:]
     var failed: [String] = []
     /// Пресеты и настройки, которые не трогали, потому что сам плагин удалился не полностью.
     var keptRelated: [String] = []
@@ -26,6 +28,7 @@ enum Trasher {
     static func trash(plugin pluginPaths: [String], related: [String]) async -> TrashOutcome {
         var out = TrashOutcome()
         Trasher.lastError = nil
+        Trasher.lastLocations = [:]
         let fm = FileManager.default
         let exists: @Sendable (String) -> Bool = { (try? FileManager.default.attributesOfItem(atPath: $0)) != nil }
 
@@ -75,6 +78,7 @@ enum Trasher {
             if exists(p) { out.failed.append(p) } else { out.trashed.append(p) }
         }
         if out.error == nil && !out.failed.isEmpty { out.error = Trasher.lastError }
+        out.locations = Trasher.lastLocations
 
         // 4. Опустевшие папки вендора — тоже в Корзину (без пароля; системные пустые папки остаются)
         let finder = RelatedFinder(allPlugins: [])
@@ -87,13 +91,17 @@ enum Trasher {
     /// trashItem для каждого пути; возвращает пути, которым не хватило прав (их можно добить паролем).
     /// Последняя ошибка, не связанная с правами (диск только для чтения, iCloud…), — для «Причина:».
     nonisolated(unsafe) static var lastError: String?
+    /// Куда trashItem/admin-перенос положили файлы во время текущего удаления.
+    nonisolated(unsafe) static var lastLocations: [String: String] = [:]
 
     private static func trashItems(_ paths: [String]) async -> [String] {
         await Task.detached(priority: .userInitiated) {
             var denied: [String] = []
             for p in paths {
                 do {
-                    try FileManager.default.trashItem(at: URL(fileURLWithPath: p), resultingItemURL: nil)
+                    var res: NSURL?
+                    try FileManager.default.trashItem(at: URL(fileURLWithPath: p), resultingItemURL: &res)
+                    if let r = res?.path { Trasher.lastLocations[p] = r }
                 } catch {
                     if isPermissionError(error) { denied.append(p) } else { Trasher.lastError = error.localizedDescription }
                 }
@@ -133,6 +141,9 @@ enum Trasher {
             return (p.terminationStatus, String(decoding: data, as: UTF8.self))
         }.value
         let made = FileManager.default.fileExists(atPath: folder) ? folder : nil
+        for (src, dst) in AdminTrash.destinations(for: paths, in: folder) where FileManager.default.fileExists(atPath: dst) {
+            Trasher.lastLocations[src] = dst
+        }
         if status == 0 { return .ok(folder) }
         if errText.contains("-128") { return .cancelled }
         let msg = errText.replacingOccurrences(of: #"^\d+:\d+: execution error: "#, with: "", options: .regularExpression)

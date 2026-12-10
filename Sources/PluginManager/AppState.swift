@@ -52,6 +52,36 @@ final class AppState: ObservableObject {
     @Published var query = ""
     @Published var formatFilter: PluginFormat? { didSet { save() } }
     @Published var missingVST3 = false { didSet { save() } }
+
+    // 2.0: режим, сортировка, «недавние», размеры, история, очистка, библиотеки
+    enum Mode: String { case plugins, libraries }
+    enum SortMode: String, CaseIterable { case name, size, date
+        var title: String { switch self { case .name: return "По имени"; case .size: return "По размеру"; case .date: return "По дате установки" } }
+    }
+    @Published var mode: Mode = .plugins
+    @Published var sortMode: SortMode = .name { didSet { save() } }
+    @Published var recentOnly = false
+    @Published private(set) var pluginSizes: [String: Int64] = [:]
+    @Published private(set) var sizesLoading = false
+    @Published private(set) var history = HistoryStore.load()
+    var deletedSinceRecord: Set<String> = []
+    @Published var showHistory = false
+    @Published var showCleanup = false
+    @Published private(set) var daws: [DAW] = []
+    @Published private(set) var cleanup: [CleanupSuggestion] = []
+    @Published private(set) var cleanupSizes: [String: Int64] = [:]
+    @Published private(set) var libraries: [ContentLibrary] = []
+    @Published private(set) var libSizes: [String: Int64] = [:]
+    @Published private(set) var librariesLoading = false
+    @Published var libraryFolders: [String] = [] { didSet { save() } }
+    let sizeIndex = SizeIndex()
+    func setHistory(_ h: HistoryStore) { history = h }
+    func setSizesLoading(_ v: Bool) { sizesLoading = v }
+    func setPluginSizes(_ v: [String: Int64]) { pluginSizes = v }
+    func setCleanup(daws d: [DAW], suggestions s: [CleanupSuggestion], sizes z: [String: Int64]) { daws = d; cleanup = s; cleanupSizes = z }
+    func setLibraries(_ v: [ContentLibrary]) { libraries = v }
+    func setLibSizes(_ v: [String: Int64]) { libSizes = v }
+    func setLibrariesLoading(_ v: Bool) { librariesLoading = v }
     @Published var expandedVendors: Set<String> = [] { didSet { save() } }
     @Published var expandedPlugins: Set<String> = []
 
@@ -88,6 +118,8 @@ final class AppState: ObservableObject {
         if let f = defaults.string(forKey: "formatFilter") { formatFilter = PluginFormat(rawValue: f) }
         missingVST3 = defaults.bool(forKey: "missingVST3")
         expandedVendors = Set(defaults.stringArray(forKey: "expandedVendors") ?? [])
+        sortMode = SortMode(rawValue: defaults.string(forKey: "sortMode") ?? "") ?? .name
+        libraryFolders = defaults.stringArray(forKey: "libraryFolders") ?? []
         loadingDefaults = false
     }
 
@@ -96,6 +128,8 @@ final class AppState: ObservableObject {
         defaults.set(formatFilter?.rawValue, forKey: "formatFilter")
         defaults.set(missingVST3, forKey: "missingVST3")
         defaults.set(Array(expandedVendors).sorted(), forKey: "expandedVendors")
+        defaults.set(sortMode.rawValue, forKey: "sortMode")
+        defaults.set(libraryFolders, forKey: "libraryFolders")
     }
 
     // MARK: Сканирование
@@ -117,6 +151,7 @@ final class AppState: ObservableObject {
             apply(r)
             scanning = false
             refreshLeftovers()
+            afterScan(r)
         }
         return r
     }
@@ -146,9 +181,9 @@ final class AppState: ObservableObject {
     var vendors: [VendorGroup] { result?.vendors ?? [] }
     var totalPlugins: Int { result?.pluginCount ?? 0 }
     func count(_ f: PluginFormat) -> Int { formatCounts[f] ?? 0 }
-    var hasFilters: Bool { formatFilter != nil || missingVST3 || !query.trimmingCharacters(in: .whitespaces).isEmpty }
+    var hasFilters: Bool { formatFilter != nil || missingVST3 || recentOnly || !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
-    func resetFilters() { formatFilter = nil; missingVST3 = false; query = "" }
+    func resetFilters() { formatFilter = nil; missingVST3 = false; recentOnly = false; query = "" }
 
     /// Вендоры после фильтров: (вендор, видимые плагины, совпал ли вендор с поиском).
     /// Поиск по словам: «fabfilter pro-q» находит FabFilter → Pro-Q 4.
@@ -157,15 +192,36 @@ final class AppState: ObservableObject {
         return vendors.compactMap { v in
             let vl = v.vendor.lowercased()
             let vm = !words.isEmpty && words.allSatisfy { vl.contains($0) }
-            let ps = v.plugins.filter { p in
+            let recent = Date().addingTimeInterval(-30 * 86400)
+            let ps = sortPlugins(v.plugins.filter { p in
                 let hay = vl + " " + p.name.lowercased()
                 return (words.isEmpty || vm || words.allSatisfy { hay.contains($0) })
                     && (formatFilter.map { p.has($0) } ?? true)
                     && (!missingVST3 || !p.has(.VST3))
-            }
+                    && (!recentOnly || (p.installedAt ?? .distantPast) > recent)
+            })
             return ps.isEmpty ? nil : (v, ps, vm)
         }
+        .sorted { a, b in
+            switch sortMode {
+            case .name: return a.0.vendor.lowercased() < b.0.vendor.lowercased()
+            case .size: return vendorSize(a.0) > vendorSize(b.0)
+            case .date: return newest(a.0) > newest(b.0)
+            }
+        }
     }
+
+    func sortPlugins(_ ps: [Plugin]) -> [Plugin] {
+        switch sortMode {
+        case .name: return ps
+        case .size: return ps.sorted { (pluginSizes[$0.id] ?? 0) > (pluginSizes[$1.id] ?? 0) }
+        case .date: return ps.sorted { ($0.installedAt ?? .distantPast) > ($1.installedAt ?? .distantPast) }
+        }
+    }
+
+    func vendorSize(_ v: VendorGroup) -> Int64 { v.plugins.reduce(0) { $0 + (pluginSizes[$1.id] ?? 0) } }
+    func newest(_ v: VendorGroup) -> Date { v.plugins.compactMap(\.installedAt).max() ?? .distantPast }
+    var totalSize: Int64 { pluginSizes.values.reduce(0, +) }
 
     var rows: [ListRow] {
         let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
@@ -345,6 +401,7 @@ final class AppState: ObservableObject {
         showConfirm = false
         Task {
             let outcome = await Trasher.trash(plugin: plug, related: rel)
+            recordDeletion(plugins: whole + partial, pluginFiles: plug, related: rel, outcome: outcome)
             let fresh = await scan()
             deleting = false
             let freshIDs = Set(fresh.plugins.map(\.id))
@@ -432,6 +489,7 @@ final class AppState: ObservableObject {
         showLeftovers = false
         Task {
             let outcome = await Trasher.trash(plugin: [], related: paths)
+            recordLeftoverDeletion(paths: paths, outcome: outcome)
             _ = await scan()
             deleting = false
             if outcome.cancelled && outcome.trashed.isEmpty {

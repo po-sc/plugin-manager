@@ -921,3 +921,100 @@ final class OrphanTrapTests: XCTestCase {
         XCTAssertTrue(EmptyFolders.candidates(after: [root + "/Vendor/Plugin"], stopAt: [root]).isEmpty)
     }
 }
+
+/// Версия 2.0: обновления, история, очистка, отчёт, размеры, библиотеки.
+final class V2Tests: XCTestCase {
+    func testReleaseParseAndCompare() throws {
+        let json = """
+        {"tag_name":"v2.1.0","html_url":"https://github.com/po-sc/plugin-manager/releases/tag/v2.1.0","body":"Новое","draft":false,"prerelease":false,
+         "published_at":"2026-12-10T10:00:00Z",
+         "assets":[{"name":"PluginManager.zip","browser_download_url":"https://github.com/po-sc/plugin-manager/releases/download/v2.1.0/PluginManager.zip"},
+                   {"name":"PluginManager.zip","browser_download_url":"https://evil.example.com/PluginManager.zip"}]}
+        """
+        let r = try XCTUnwrap(ReleaseInfo.parse(Data(json.utf8)))
+        XCTAssertEqual(r.version, "2.1.0")
+        XCTAssertEqual(r.zipURL?.host, "github.com")
+        XCTAssertTrue(ReleaseInfo.isNewer("2.1.0", than: "2.0.0"))
+        XCTAssertTrue(ReleaseInfo.isNewer("v2.0.0", than: "1.10.3"))
+        XCTAssertFalse(ReleaseInfo.isNewer("1.4.0", than: "1.4"))
+        XCTAssertFalse(ReleaseInfo.isNewer("1.9", than: "1.10"))
+        // Чужая ссылка вместо github.com — не качаем
+        let bad = json.replacingOccurrences(of: "https://github.com/po-sc/plugin-manager/releases/download/v2.1.0/PluginManager.zip", with: "https://evil.example.com/x.zip")
+        XCTAssertNil(ReleaseInfo.parse(Data(bad.utf8))?.zipURL)
+    }
+
+    func testHistoryRecord() {
+        var h = HistoryStore()
+        let a = Plugin(vendor: "V", name: "A", version: "1.0"), b = Plugin(vendor: "V", name: "B", version: "2.0")
+        h.record(ScanResult(vendors: [VendorGroup(vendor: "V", plugins: [a, b])]))
+        XCTAssertEqual(h.events.map(\.kind), [.firstScan])
+        var a2 = a; a2.version = "1.1"
+        let c = Plugin(vendor: "V", name: "C", version: "1")
+        h.record(ScanResult(vendors: [VendorGroup(vendor: "V", plugins: [a2, c])]), deletedByApp: [])
+        XCTAssertEqual(Set(h.events.dropFirst().map(\.kind)), [.installed, .removed, .updated])
+        XCTAssertEqual(h.events.first { $0.kind == .updated }?.oldVersion, "1.0")
+        // Удалённое приложением не дублируется как «пропал»
+        h.record(ScanResult(vendors: [VendorGroup(vendor: "V", plugins: [a2])]), deletedByApp: [c.id])
+        XCTAssertFalse(h.events.suffix(1).contains { $0.kind == .removed })
+    }
+
+    func testVersionKeys() {
+        XCTAssertEqual(Cleanup.versionKey("Jup-8 V4").1, [4])
+        XCTAssertEqual(Cleanup.versionKey("UAD Pultec EQP-1A Legacy").2, true)
+        XCTAssertEqual(Cleanup.versionKey("UAD 1176").1, [], "модель, а не версия")
+        XCTAssertEqual(Cleanup.versionKey("Ozone 12").0, "ozone")
+    }
+
+    func testCleanupSuggestions() {
+        let p = { (n: String, f: [PluginFormat]) in
+            Plugin(vendor: "V", name: n, formats: Dictionary(uniqueKeysWithValues: f.map { ($0, ["/x/\(n).\($0.rawValue)"]) }))
+        }
+        let r = ScanResult(vendors: [VendorGroup(vendor: "V", plugins: [
+            p("Comp", [.AU, .VST3, .VST2, .AAX]), p("Synth V3", [.AU]), p("Synth V4", [.AU]), p("UAD 1176", [.AU]), p("UAD 610", [.AU])])])
+        let logic = DAW(name: "Logic Pro", path: "/A/Logic Pro.app", formats: [.AU])
+        let s = Cleanup.suggestions(r, daws: [logic])
+        let ids = Set(s.map(\.id))
+        XCTAssertTrue(ids.contains("unused-AAX")); XCTAssertTrue(ids.contains("unused-VST3")); XCTAssertTrue(ids.contains("unused-VST2"))
+        let older = s.first { $0.kind == .olderVersion }
+        XCTAssertEqual(older?.files, ["/x/Synth V3.AU"])
+        XCTAssertFalse(older?.files.contains { $0.contains("1176") || $0.contains("610") } ?? true)
+        // С Ableton (VST3) и без VST2-only DAW — подсказка «VST2 при VST3»
+        let live = DAW(name: "Ableton Live", path: "/A/Live.app", formats: [.AU, .VST2, .VST3])
+        XCTAssertTrue(Cleanup.suggestions(r, daws: [live]).contains { $0.kind == .vst2WithVST3 })
+    }
+
+    func testHTMLReportEscapes() {
+        let r = ScanResult(vendors: [VendorGroup(vendor: "A&B", plugins: [Plugin(vendor: "A&B", name: "<X>", formats: [.AU: ["/a"]])])])
+        let h = HTMLReport.html(r, sizes: [:])
+        XCTAssertTrue(h.contains("A&amp;B")); XCTAssertTrue(h.contains("&lt;X&gt;")); XCTAssertFalse(h.contains("<X>"))
+    }
+
+    func testSizeIndexCache() throws {
+        let m = FakeMac()
+        let f = m.root.path + "/data/a.bin"
+        m.file(f, String(repeating: "x", count: 1000))
+        let url = URL(fileURLWithPath: m.root.path + "/sizes.json")
+        let idx = SizeIndex(url: url)
+        XCTAssertEqual(idx.size(of: m.root.path + "/data"), 1000)
+        idx.save()
+        XCTAssertEqual(SizeIndex(url: url).size(of: m.root.path + "/data"), 1000)
+    }
+
+    func testLibrariesMarkersAndNI() throws {
+        let m = FakeMac()
+        let s = m.root.path + "/sys"
+        m.file(s + "/Users/Shared/Big Strings Library/Big Strings.nicnt")
+        m.file(s + "/Users/Shared/Big Strings Library/Samples/a.ncw")
+        m.file(s + "/Users/Shared/My Samples/kick.wav")
+        let plist = s + "/Library/Preferences/com.native-instruments.Big Strings.plist"
+        m.file(plist)
+        try PropertyListSerialization.data(fromPropertyList: ["ContentDir": "Samples SSD:Libraries:Big Strings"], format: .xml, options: 0)
+            .write(to: URL(fileURLWithPath: plist))
+        let libs = LibraryScanner(home: m.home, system: s, plugins: []).scan()
+        XCTAssertTrue(libs.contains { $0.name == "Big Strings Library" && $0.family == "Kontakt" })
+        XCTAssertFalse(libs.contains { $0.path.contains("My Samples") }, "просто сэмплы — не библиотека")
+        let ext = try XCTUnwrap(libs.first { $0.path.contains("Samples SSD") })
+        XCTAssertEqual(ext.status, .offline)
+        XCTAssertEqual(ext.volume, "Samples SSD")
+    }
+}

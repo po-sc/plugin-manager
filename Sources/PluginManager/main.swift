@@ -9,6 +9,23 @@ if args.contains("--report") {
     print(Report.text(Scanner.scan()))
     exit(0)
 }
+if args.contains("--libraries") {
+    let r = Scanner.scan()
+    for l in LibraryScanner(plugins: r.plugins).scan() {
+        print("\(l.vendor) · \(l.name)  [\(l.family), \(l.status.rawValue)\(l.isProtected ? ", системное" : "")] \(l.path)  \(RelatedFinder.size(of: l.path) / 1_000_000) МБ" + (l.host.map { "  ← \($0)\(l.hostInstalled == true ? " ✓" : "")" } ?? ""))
+    }
+    exit(0)
+}
+if args.contains("--cleanup") {
+    let r = Scanner.scan()
+    let daws = DAW.installed()
+    print("DAW: " + daws.map { "\($0.name) [\($0.formats.map(\.rawValue).sorted().joined(separator: ","))]" }.joined(separator: "; "))
+    for s in Cleanup.suggestions(r, daws: daws) {
+        print("— \(s.title): \(s.pluginCount) плагинов, \(s.files.count) файлов, \(s.files.reduce(0) { $0 + RelatedFinder.size(of: $1) } / 1_000_000) МБ")
+        print("  \(s.detail)")
+    }
+    exit(0)
+}
 if args.contains("--related-all") {
     let r = Scanner.scan()
     let found = RelatedFinder(allPlugins: r.plugins, receipts: ReceiptIndex.load()).find(for: r.plugins)
@@ -51,11 +68,12 @@ PluginManagerApp.main()
 
 struct PluginManagerApp: App {
     @StateObject private var app = AppState()
+    @StateObject private var updater = Updater()
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
         Window("Плагины на Mac", id: "main") {
-            ContentView().environmentObject(app)
+            ContentView().environmentObject(app).environmentObject(updater)
         }
         .defaultSize(width: 1000, height: 700)
         .commands {
@@ -75,7 +93,27 @@ struct PluginManagerApp: App {
                     .keyboardShortcut("d", modifiers: [.command, .shift])
                     .disabled(app.selection.isEmpty || app.deleting)
             }
-            CommandGroup(replacing: .help) {}
+            CommandGroup(after: .appInfo) {
+                Button("Проверить обновления…") { updater.dismissed = false; updater.check(manual: true) }
+            }
+            CommandMenu("Плагины") {
+                Button("Очистка…") { app.showCleanup = true }
+                    .keyboardShortcut("k", modifiers: [.command, .shift])
+                    .disabled(app.result == nil || app.deleting)
+                Button("История…") { app.showHistory = true }
+                    .keyboardShortcut("y", modifiers: .command)
+                Button("Остатки удалённых плагинов…") { app.openLeftovers() }
+                    .disabled(app.leftovers.isEmpty || app.deleting)
+                Divider()
+                Button("Плагины") { app.mode = .plugins }.keyboardShortcut("1", modifiers: .command)
+                Button("Библиотеки") { app.mode = .libraries }.keyboardShortcut("2", modifiers: .command)
+                Divider()
+                Button("Отчёт PDF…") { app.export(.pdf) }.disabled(!app.canExport)
+                Button("Отчёт HTML…") { app.export(.html) }.disabled(!app.canExport)
+            }
+            CommandGroup(replacing: .help) {
+                Button("Plugin Manager на GitHub") { NSWorkspace.shared.open(URL(string: "https://github.com/\(ReleaseInfo.repo)")!) }
+            }
         }
     }
 }

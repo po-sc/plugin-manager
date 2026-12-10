@@ -71,6 +71,8 @@ public struct Plugin: Hashable, Identifiable, Sendable {
     public var domains: [String]
     /// CFBundleIdentifier всех файлов плагина — по ним находятся настройки и кэши, названные идентификатором.
     public var bundleIDs: [String]
+    /// Когда установлен (или последний раз обновлён): самое свежее время создания его файлов.
+    public var installedAt: Date?
 
     public init(vendor: String, name: String, version: String = "", viaShell: Bool = false,
                 bundle: String? = nil, formats: [PluginFormat: [String]] = [:], vendorSource: VendorSource = .unknown,

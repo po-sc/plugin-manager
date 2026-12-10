@@ -1,51 +1,137 @@
 import SwiftUI
 import PluginCore
 
-/// Предупреждение Waves, счётчики форматов, кнопки, строка статуса.
+/// Шапка: обновление, предупреждения, счётчики, фильтры, статус.
 struct HeaderView: View {
     @EnvironmentObject var app: AppState
+    @EnvironmentObject var updater: Updater
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            UpdateBanner()
             if let w = app.result?.wavesAAXWarning { WavesCallout(w: w) }
             if !app.leftovers.isEmpty && !app.leftoversHidden { LeftoversCallout() }
             Meters()
             HStack(spacing: 8) {
-                ToolButton(title: "Без VST3", icon: app.missingVST3 ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle", pressed: app.missingVST3) { app.missingVST3.toggle() }
-                    .help("Показать только плагины без VST3")
-                ToolButton(title: "Раскрыть все", icon: "rectangle.expand.vertical") { app.expandAll() }
-                    .help("Раскрыть всех вендоров")
-                ToolButton(title: "Свернуть все", icon: "rectangle.compress.vertical") { app.collapseAll() }
-                    .help("Свернуть всех вендоров")
+                Chip(title: "Без VST3", icon: "line.3.horizontal.decrease", on: app.missingVST3) { app.missingVST3.toggle() }
+                    .help("Только плагины, у которых нет VST3")
+                Chip(title: "Недавние", icon: "clock", on: app.recentOnly) { app.recentOnly.toggle() }
+                    .help("Установленные или обновлённые за последние 30 дней")
+                SortMenu()
                 Spacer(minLength: 8)
-                ToolButton(title: "Экспорт списка", icon: "square.and.arrow.up") { app.exportCSV() }
-                    .disabled(!app.canExport)
-                    .help("Сохранить весь список в CSV для Excel/Numbers: вендор, плагин, версия, форматы, пути (⌘E)")
-                ToolButton(title: app.scanning ? "Сканирую…" : "Пересканировать", icon: "arrow.clockwise", busy: app.scanning) { app.rescan() }
-                    .disabled(!app.canRescan)
-                    .help("Пересканировать папки плагинов (⌘R)")
+                IconButton(systemImage: "rectangle.expand.vertical", help: "Раскрыть всех вендоров") { app.expandAll() }
+                IconButton(systemImage: "rectangle.compress.vertical", help: "Свернуть всех вендоров") { app.collapseAll() }
             }
             StatusLine()
         }
     }
 }
 
+struct SortMenu: View {
+    @EnvironmentObject var app: AppState
+    var body: some View {
+        Menu {
+            Picker("Сортировка", selection: $app.sortMode) {
+                ForEach(AppState.SortMode.allCases, id: \.self) { m in Text(m.title).tag(m) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.up.arrow.down").font(.system(size: 11, weight: .semibold))
+                Text(app.sortMode.title).font(.system(size: 12.5))
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .padding(.horizontal, 11).padding(.vertical, 5)
+        .background(Capsule().fill(Theme.panel))
+        .overlay(Capsule().strokeBorder(Theme.line.opacity(0.8)))
+        .help("Порядок вендоров и плагинов")
+    }
+}
+
+/// Плашка «Доступна новая версия».
+struct UpdateBanner: View {
+    @EnvironmentObject var updater: Updater
+    @State private var showNotes = false
+
+    var body: some View {
+        switch updater.state {
+        case .available(let r) where !updater.dismissed:
+            banner(icon: "arrow.down.circle.fill", tint: Theme.ok) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Доступна версия \(r.version)").font(.system(size: 13.5, weight: .semibold))
+                    Text("У тебя \(updater.currentVersion). Обновление займёт несколько секунд, приложение перезапустится.")
+                        .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    if showNotes && !r.notes.isEmpty {
+                        Text(r.notes).font(.system(size: 12)).foregroundStyle(Theme.fg).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true).padding(.top, 4)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if !r.notes.isEmpty { LinkButton(title: showNotes ? "Скрыть" : "Что нового", icon: "text.alignleft") { showNotes.toggle() } }
+                LinkButton(title: "Позже", icon: "clock") { updater.dismissed = true }
+                    .contextMenu { Button("Пропустить эту версию") { updater.skip(r) } }
+                ToolButton(title: "Обновить", icon: "arrow.down.circle") { updater.install(r) }
+            }
+        case .downloading(let p):
+            banner(icon: "arrow.down.circle", tint: Theme.ok) {
+                Text("Скачиваю обновление…").font(.system(size: 13, weight: .semibold))
+                ProgressView(value: p).frame(width: 220)
+                Spacer()
+            }
+        case .installing:
+            banner(icon: "gearshape.2", tint: Theme.ok) {
+                Text("Устанавливаю и перезапускаю…").font(.system(size: 13, weight: .semibold))
+                ProgressView().controlSize(.small)
+                Spacer()
+            }
+        case .failed(let m) where !updater.dismissed:
+            banner(icon: "exclamationmark.triangle.fill", tint: Theme.danger) {
+                Text(m).font(.system(size: 12.5)).frame(maxWidth: .infinity, alignment: .leading)
+                if let r = updater.available { LinkButton(title: "Открыть страницу", icon: "safari") { updater.openPage(r) } }
+                LinkButton(title: "Закрыть", icon: "xmark") { updater.dismissed = true }
+            }
+        case .upToDate where !updater.dismissed:
+            banner(icon: "checkmark.seal.fill", tint: Theme.ok) {
+                Text("У тебя последняя версия — \(updater.currentVersion).").font(.system(size: 12.5))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                LinkButton(title: "Закрыть", icon: "xmark") { updater.dismissed = true }
+            }
+        default:
+            EmptyView()
+        }
+    }
+
+    private func banner<C: View>(icon: String, tint: Color, @ViewBuilder _ c: () -> C) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: icon).font(.system(size: 18)).foregroundStyle(tint)
+            c()
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .card(tint: tint, selected: true)
+        .transition(.move(edge: .top).combined(with: .opacity))
+    }
+}
+
 struct WavesCallout: View {
     var w: WavesAAXWarning
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Waves не видны в Pro Tools: \(w.hidden) из \(w.total)").font(.system(size: 13.5, weight: .semibold))
-            (Text("Они версии \(w.version), а нужная оболочка ")
-             + Text(w.shellNames.joined(separator: ", ")).font(Theme.mono)
-             + Text(" лежит в «Plug-Ins (Unused)». Pro Tools загружает только папку Plug-Ins. Верни оболочку туда (или переустанови Waves через Waves Central) и перезапусти Pro Tools."))
-                .font(.system(size: 12)).foregroundStyle(Theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 16)).foregroundStyle(Theme.accent)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Waves не видны в Pro Tools: \(w.hidden) из \(w.total)").font(.system(size: 13.5, weight: .semibold))
+                (Text("Они версии \(w.version), а нужная оболочка ")
+                 + Text(w.shellNames.joined(separator: ", ")).font(Theme.mono)
+                 + Text(" лежит в «Plug-Ins (Unused)». Верни её в Plug-Ins (или переустанови Waves через Waves Central) и перезапусти Pro Tools."))
+                    .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.panel))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.accent))
+        .card(tint: Theme.accent, selected: true)
     }
 }
 
@@ -53,13 +139,20 @@ struct Meters: View {
     @EnvironmentObject var app: AppState
     var body: some View {
         HStack(spacing: 10) {
-            Meter(key: "Всего", value: app.totalPlugins, hint: Fmt.n(app.vendors.count, "вендор", "вендора", "вендоров"),
-                  color: nil, pressed: app.formatFilter == nil) { app.formatFilter = nil }
+            Meter(key: "Всего", value: "\(app.totalPlugins)", hint: Fmt.n(app.vendors.count, "вендор", "вендора", "вендоров"),
+                  color: nil, icon: "square.stack.3d.up.fill", pressed: app.formatFilter == nil) { app.formatFilter = nil }
             ForEach(PluginFormat.allCases, id: \.self) { f in
-                Meter(key: f.rawValue, value: app.count(f), hint: f.hint, color: Theme.color(f), pressed: app.formatFilter == f) {
-                    app.formatFilter = app.formatFilter == f ? nil : f
+                Meter(key: f.rawValue, value: "\(app.count(f))", hint: f.hint, color: Theme.color(f), icon: nil,
+                      pressed: app.formatFilter == f) {
+                    withAnimation(.easeOut(duration: 0.15)) { app.formatFilter = app.formatFilter == f ? nil : f }
                 }
             }
+            Meter(key: "Место", value: app.pluginSizes.isEmpty ? "…" : Fmt.size(app.totalSize),
+                  hint: app.sizesLoading ? "считаю…" : "все плагины", color: Theme.accent, icon: "internaldrive.fill",
+                  pressed: app.sortMode == .size) {
+                withAnimation(.easeOut(duration: 0.15)) { app.sortMode = app.sortMode == .size ? .name : .size }
+            }
+            .help("Нажми, чтобы отсортировать по размеру")
         }
     }
 }
@@ -68,24 +161,28 @@ struct Meter: View {
     @EnvironmentObject var app: AppState
     var loading: Bool { app.result == nil }
     var key: String
-    var value: Int
+    var value: String
     var hint: String
     var color: Color?
+    var icon: String?
     var pressed: Bool
     var action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(key.uppercased()).font(.system(size: 10.5, weight: .semibold)).tracking(0.8)
-                    .foregroundStyle(color ?? Theme.muted)
-                Text(loading ? "–" : "\(value)").font(.system(size: 22, weight: .bold)).monospacedDigit().foregroundStyle(Theme.fg)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    if let icon { Image(systemName: icon).font(.system(size: 10, weight: .bold)) }
+                    Text(key.uppercased()).font(.system(size: 10.5, weight: .bold)).tracking(0.8)
+                }
+                .foregroundStyle(color ?? Theme.muted)
+                Text(loading ? "–" : value).font(.system(size: 22, weight: .bold, design: .rounded)).monospacedDigit()
+                    .foregroundStyle(Theme.fg).lineLimit(1).minimumScaleFactor(0.7)
                 Text(hint).font(.system(size: 11)).foregroundStyle(Theme.muted).lineLimit(1)
             }
-            .padding(.horizontal, 12).padding(.vertical, 9)
+            .padding(.horizontal, 12).padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.panel))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(pressed ? (color ?? Theme.accent) : Theme.line, lineWidth: pressed ? 2 : 1))
+            .card(tint: color ?? Theme.fg, radius: 14, selected: pressed)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -112,6 +209,7 @@ struct StatusLine: View {
         var s = "Показано \(app.shownCount) из \(app.totalPlugins)"
         if let f = app.formatFilter { s += " · только \(f.rawValue)" }
         if app.missingVST3 { s += " · без VST3" }
+        if app.recentOnly { s += " · за 30 дней" }
         s += " · сканирование \(Fmt.time(r.scannedAt))"
         return s
     }

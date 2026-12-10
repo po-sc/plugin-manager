@@ -62,7 +62,21 @@ public enum Scanner {
         var seen = Set<String>()
         found = found.filter { seen.insert($0.path).inserted }
         let waves = findWaves(root: loc.wavesRoot)
-        return Grouper.group(found, waves: waves)
+        var result = Grouper.group(found, waves: waves)
+        fillInstallDates(&result)
+        return result
+    }
+
+    /// Дата установки плагина: самое свежее время создания его собственных файлов.
+    public static func fillInstallDates(_ r: inout ScanResult) {
+        let fm = FileManager.default
+        for v in r.vendors.indices {
+            for p in r.vendors[v].plugins.indices {
+                let files = r.vendors[v].plugins[p].ownFiles
+                let dates = files.compactMap { (try? fm.attributesOfItem(atPath: $0))?[.creationDate] as? Date }
+                r.vendors[v].plugins[p].installedAt = dates.max()
+            }
+        }
     }
 
     /// Рекурсивный поиск бандлов по расширению. Внутрь бандла не заходим, нечитаемые папки молча пропускаем.

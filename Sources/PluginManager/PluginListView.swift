@@ -61,10 +61,17 @@ struct VendorHeader: View {
                 .rotationEffect(.degrees(open ? 90 : 0))
                 .frame(width: 10)
             TriCheckbox(state: app.state(of: files), action: { app.toggle(files) }, label: "Выбрать все плагины \(vendor.vendor)")
+            VendorAvatar(vendor: vendor.vendor, size: 24)
             Text(vendor.vendor).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.fg)
                 .lineLimit(1)
             Text("\(visible.count)\(visible.count != vendor.plugins.count ? " из \(vendor.plugins.count)" : "") шт.")
                 .font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.muted)
+            let vs = app.vendorSize(vendor)
+            if vs > 0 {
+                Text(Fmt.size(vs)).font(.system(size: 11.5, weight: .medium)).monospacedDigit().foregroundStyle(Theme.muted)
+                    .padding(.horizontal, 6).padding(.vertical, 1)
+                    .background(Capsule().fill(Theme.line.opacity(0.5)))
+            }
             Spacer(minLength: 8)
             HStack(spacing: 6) {
                 ForEach(PluginFormat.allCases, id: \.self) { f in
@@ -90,6 +97,8 @@ struct TableHeader: View {
         HStack(spacing: 0) {
             Spacer().frame(width: 51)
             Text("ПЛАГИН").frame(maxWidth: .infinity, alignment: .leading)
+            Text("УСТАНОВЛЕН").frame(width: 84, alignment: .trailing)
+            Text("РАЗМЕР").frame(width: 72, alignment: .trailing).padding(.trailing, 8)
             ForEach(PluginFormat.allCases, id: \.self) { f in
                 Text(f.rawValue).foregroundStyle(Theme.color(f)).frame(width: 56)
             }
@@ -102,6 +111,7 @@ struct TableHeader: View {
 }
 
 struct PluginRow: View {
+    static let date: DateFormatter = { let f = DateFormatter(); f.dateFormat = "dd.MM.yy"; return f }()
     @EnvironmentObject var app: AppState
     var plugin: Plugin
     var last: Bool
@@ -134,6 +144,11 @@ struct PluginRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            Text(plugin.installedAt.map { Self.date.string(from: $0) } ?? "")
+                .font(.system(size: 11.5)).monospacedDigit().foregroundStyle(Theme.muted).frame(width: 84, alignment: .trailing)
+            Text(app.pluginSizes[plugin.id].map(Fmt.size) ?? "")
+                .font(.system(size: 11.5)).monospacedDigit().foregroundStyle(Theme.muted).frame(width: 72, alignment: .trailing)
+                .padding(.trailing, 8)
             ForEach(PluginFormat.allCases, id: \.self) { f in FormatDot(plugin: plugin, format: f) }
         }
         .padding(.horizontal, 14).padding(.vertical, 7)
