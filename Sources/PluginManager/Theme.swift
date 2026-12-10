@@ -2,16 +2,23 @@ import SwiftUI
 import AppKit
 import PluginCore
 
-/// Цвета из reference/plugins_page.html (светлая и тёмная тема).
+/// Палитра 2.0: спокойные нейтральные тона из «чернил» #110F0F и «тумана» #B4BCC5 и один акцент — терракота
+/// (#CC816B в тёмной теме, к ржавчине #7A230A — в светлой, чтобы белый текст на ней читался).
+/// Без градиентов и подкрашиваний. Красный (удаление), зелёный (готово) и цвета форматов — смысловые, свои.
 enum Theme {
-    static let bg = dyn(0xeceae6, 0x1a1917)
-    static let panel = dyn(0xf8f7f4, 0x232220)
-    static let line = dyn(0xd6d2ca, 0x3a3834)
-    static let fg = dyn(0x24221f, 0xebe7df)
-    static let muted = dyn(0x6d6860, 0xa29c92)
-    static let accent = dyn(0xc76a12, 0xf0952e)
-    static let danger = dyn(0xb8322a, 0xd9483c)
-    static let ok = dyn(0x2c8a5a, 0x5cc890)
+    static let bg = dyn(0xeef0f2, 0x121112)
+    static let panel = dyn(0xfafbfc, 0x1b1b1d)
+    static let line = dyn(0xd5dadf, 0x2e3034)
+    static let fg = dyn(0x110f0f, 0xe6e8eb)
+    static let muted = dyn(0x5f6770, 0x9aa1a9)
+    /// Терракота — акцент только для выбранного (включённый фильтр, выбранная плитка, нажатая кнопка).
+    static let accent = dyn(0xa9482c, 0xcc816b)
+    /// Предупреждения и «проверь сам» — прежний тёплый оранжевый (как в 1.x), не акцент.
+    static let warn = dyn(0xc76a12, 0xf0952e)
+    /// Текст поверх акцента.
+    static let onAccent = dyn(0xffffff, 0x110f0f)
+    static let danger = dyn(0xb3261e, 0xe5483b)
+    static let ok = dyn(0x2e7d5b, 0x5cc08e)
 
     static func color(_ f: PluginFormat) -> Color {
         switch f {

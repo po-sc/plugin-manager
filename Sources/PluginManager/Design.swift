@@ -32,6 +32,9 @@ struct CardStyle: ViewModifier {
 }
 
 extension View {
+    /// Листы — на фоне приложения; системные кнопки («Готово», «Отмена») не перекрашиваем.
+    func sheetStyle() -> some View { background(Theme.bg) }
+
     func card(tint: Color? = nil, radius: CGFloat = 12, selected: Bool = false) -> some View {
         modifier(CardStyle(tint: tint, radius: radius, selected: selected))
     }
@@ -156,7 +159,7 @@ struct Chip: View {
                 Text(title).font(.system(size: 12.5, weight: on ? .semibold : .regular))
             }
             .padding(.horizontal, 11).padding(.vertical, 5)
-            .foregroundStyle(on ? Color.white : Theme.fg)
+            .foregroundStyle(on ? Theme.onAccent : Theme.fg)
             .background(Capsule().fill(on ? Theme.accent : Theme.panel))
             .overlay(Capsule().strokeBorder(on ? Theme.accent : Theme.line.opacity(hover ? 1 : 0.8)))
             .contentShape(Capsule())

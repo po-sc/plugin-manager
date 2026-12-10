@@ -163,6 +163,7 @@ extension AppState {
         a.informativeText = "Удалённое через приложение после этого нельзя будет вернуть отсюда — только вручную из Корзины."
         a.addButton(withTitle: "Очистить")
         a.addButton(withTitle: "Отмена")
+        a.buttons.first?.hasDestructiveAction = true
         guard a.runModal() == .alertFirstButtonReturn else { return }
         var h = HistoryStore()
         h.last = history.last
@@ -216,6 +217,7 @@ extension AppState {
         a.informativeText = "\(l.path)\n\(libSizes[l.path].map(Fmt.size) ?? "")\n\nЕсли библиотека зарегистрирована в Native Access или похожем менеджере, там она останется в списке."
         a.addButton(withTitle: "Удалить в Корзину")
         a.addButton(withTitle: "Отмена")
+        a.buttons.first?.hasDestructiveAction = true
         a.alertStyle = .warning
         guard a.runModal() == .alertFirstButtonReturn else { return }
         setDeleting(true)

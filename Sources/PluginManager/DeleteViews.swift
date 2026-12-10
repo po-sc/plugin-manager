@@ -278,7 +278,7 @@ struct ItemRow: View {
                         .help(tag.help)
                     if let note = item.note {
                         Text(note).font(.system(size: 11))
-                            .foregroundStyle(item.tier == .confirm ? Theme.accent : Theme.muted)
+                            .foregroundStyle(item.tier == .confirm ? Theme.warn : Theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if locked {
@@ -329,7 +329,7 @@ struct LeftoversCallout: View {
     var body: some View {
         let total = app.leftovers.map(\.size).reduce(0, +)
         HStack(spacing: 12) {
-            Image(systemName: "shippingbox.fill").font(.system(size: 16)).foregroundStyle(Theme.accent)
+            Image(systemName: "shippingbox.fill").font(.system(size: 16)).foregroundStyle(Theme.warn)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Найдены остатки удалённых плагинов: \(Fmt.n(app.leftovers.count, "группа", "группы", "групп")), \(Fmt.size(total))")
                     .font(.system(size: 13.5, weight: .semibold))
@@ -343,7 +343,7 @@ struct LeftoversCallout: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(tint: Theme.accent, selected: true)
+        .card(tint: Theme.warn, selected: true)
     }
 }
 

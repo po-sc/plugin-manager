@@ -94,7 +94,7 @@ struct HistoryRow: View {
 
     var look: (icon: String, tint: Color, title: String) {
         switch event.kind {
-        case .firstScan: return ("sparkles", Theme.accent, "Первое сканирование: \(Fmt.n(event.count ?? 0, "плагин", "плагина", "плагинов"))")
+        case .firstScan: return ("sparkles", Theme.muted, "Первое сканирование: \(Fmt.n(event.count ?? 0, "плагин", "плагина", "плагинов"))")
         case .installed: return ("plus.circle.fill", Theme.ok, "Установлен \(event.name)")
         case .removed: return ("minus.circle.fill", Theme.muted, "Пропал \(event.name) (удалён не через приложение)")
         case .updated: return ("arrow.up.circle.fill", Theme.color(.AU), "Обновлён \(event.name): \(event.oldVersion.flatMap { $0.isEmpty ? nil : $0 } ?? "?") → \(event.version)")
@@ -160,6 +160,7 @@ struct CleanupSheet: View {
                                 Image(nsImage: NSWorkspace.shared.icon(forFile: d.path)).resizable().frame(width: 18, height: 18)
                                 Text(d.name).font(.system(size: 12.5, weight: .medium))
                                 Text(d.formats.sorted().map(\.rawValue).joined(separator: " · ")).font(Theme.monoSmall).foregroundStyle(Theme.muted)
+                                    .lineLimit(1).fixedSize()
                             }
                             .padding(.horizontal, 10).padding(.vertical, 5)
                             .card(radius: 10)
@@ -203,7 +204,7 @@ struct CleanupCard: View {
     }
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: icon).font(.system(size: 20)).foregroundStyle(Theme.accent).frame(width: 28)
+            Image(systemName: icon).font(.system(size: 20)).foregroundStyle(Theme.muted).frame(width: 28)
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text(s.title).font(.system(size: 14, weight: .semibold))
@@ -221,6 +222,6 @@ struct CleanupCard: View {
             }
         }
         .padding(14)
-        .card(tint: Theme.accent)
+        .card()
     }
 }

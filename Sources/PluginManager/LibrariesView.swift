@@ -28,7 +28,7 @@ struct LibrariesView: View {
                     LibTile(key: "Библиотеки", value: "\(app.libraries.count)", hint: Fmt.n(Set(app.libraries.map(\.vendor)).count, "вендор", "вендора", "вендоров"),
                             icon: "books.vertical.fill", tint: nil)
                     LibTile(key: "Место", value: app.librariesLoading && app.libSizes.isEmpty ? "…" : Fmt.size(app.librariesTotal),
-                            hint: app.librariesLoading ? "считаю…" : "на подключённых дисках", icon: "internaldrive.fill", tint: Theme.accent)
+                            hint: app.librariesLoading ? "считаю…" : "на подключённых дисках", icon: "internaldrive.fill", tint: nil)
                     let offline = app.libraries.filter { $0.status == .offline }.count
                     LibTile(key: "Не в сети", value: "\(offline)", hint: offline == 0 ? "все диски на месте" : "диск не подключён",
                             icon: "externaldrive.badge.xmark", tint: offline == 0 ? Theme.ok : Theme.danger)
@@ -173,7 +173,7 @@ struct LibraryRow: View {
             .opacity(app.canTrash(lib) ? 1 : 0.35)
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
-        .background(hover ? Theme.accent.opacity(0.05) : .clear)
+        .background(hover ? Theme.fg.opacity(0.045) : .clear)
         .onHover { hover = $0 }
     }
 }
@@ -183,7 +183,7 @@ struct StatusBadge: View {
     var body: some View {
         switch lib.status {
         case .installed: EmptyView()
-        case .offline: Badge(text: "диск «\(lib.volume ?? "?")» не подключён", tint: Theme.accent)
+        case .offline: Badge(text: "диск «\(lib.volume ?? "?")» не подключён", tint: Theme.warn)
         case .missing: Badge(text: "файлов нет", tint: Theme.danger)
         }
     }

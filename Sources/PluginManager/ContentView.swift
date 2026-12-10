@@ -59,10 +59,10 @@ struct ContentView: View {
             }
         }
         .searchable(text: $app.query, placement: .toolbar, prompt: app.mode == .plugins ? "Поиск по вендору или плагину" : "Поиск библиотеки")
-        .sheet(isPresented: $app.showConfirm, onDismiss: { app.withRelated = false }) { ConfirmSheet().environmentObject(app) }
-        .sheet(isPresented: $app.showLeftovers) { LeftoversSheet().environmentObject(app) }
-        .sheet(isPresented: $app.showHistory) { HistorySheet().environmentObject(app) }
-        .sheet(isPresented: $app.showCleanup) { CleanupSheet().environmentObject(app) }
+        .sheet(isPresented: $app.showConfirm, onDismiss: { app.withRelated = false }) { ConfirmSheet().environmentObject(app).sheetStyle() }
+        .sheet(isPresented: $app.showLeftovers) { LeftoversSheet().environmentObject(app).sheetStyle() }
+        .sheet(isPresented: $app.showHistory) { HistorySheet().environmentObject(app).sheetStyle() }
+        .sheet(isPresented: $app.showCleanup) { CleanupSheet().environmentObject(app).sheetStyle() }
         .onChange(of: app.focusSearchTick) { _ in focusToolbarSearch() }
         .onChange(of: app.result?.scannedAt) { _ in VendorIcons.shared.load(app.vendors) }
         .onAppear {

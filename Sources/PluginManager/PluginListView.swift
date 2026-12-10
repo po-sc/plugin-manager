@@ -140,7 +140,7 @@ struct PluginRow: View {
                     Text(plugin.version).font(Theme.monoSmall).foregroundStyle(Theme.muted).lineLimit(1)
                 }
                 if plugin.viaShell && plugin.isDisabled(.AAX) {
-                    Text("AAX-оболочка отключена").font(.system(size: 11)).foregroundStyle(Theme.accent).padding(.leading, 2)
+                    Text("AAX-оболочка отключена").font(.system(size: 11)).foregroundStyle(Theme.warn).padding(.leading, 2)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -156,7 +156,7 @@ struct PluginRow: View {
             ZStack {
                 CardBackground(top: false, bottom: last)
                 CardShape(top: false, bottom: last, closed: true)
-                    .fill(st != .none ? Theme.danger.opacity(0.09) : (hover ? Theme.accent.opacity(0.07) : .clear))
+                    .fill(st != .none ? Theme.danger.opacity(0.09) : (hover ? Theme.fg.opacity(0.045) : .clear))
             }
         )
         .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1).padding(.horizontal, 1) }

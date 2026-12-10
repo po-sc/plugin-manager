@@ -124,7 +124,7 @@ struct WavesCallout: View {
     var w: WavesAAXWarning
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 16)).foregroundStyle(Theme.accent)
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 16)).foregroundStyle(Theme.warn)
             VStack(alignment: .leading, spacing: 4) {
                 Text("Waves не видны в Pro Tools: \(w.hidden) из \(w.total)").font(.system(size: 13.5, weight: .semibold))
                 (Text("Они версии \(w.version), а нужная оболочка ")
@@ -137,7 +137,7 @@ struct WavesCallout: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(tint: Theme.accent, selected: true)
+        .card(tint: Theme.warn, selected: true)
     }
 }
 
@@ -154,7 +154,7 @@ struct Meters: View {
                 }
             }
             Meter(key: "Место", value: app.pluginSizes.isEmpty ? "…" : Fmt.size(app.totalSize),
-                  hint: app.sizesLoading ? "считаю…" : "все плагины", color: Theme.accent, icon: "internaldrive.fill",
+                  hint: app.sizesLoading ? "считаю…" : "все плагины", color: nil, icon: "internaldrive.fill",
                   pressed: app.sortMode == .size) {
                 withAnimation(.easeOut(duration: 0.15)) { app.sortMode = app.sortMode == .size ? .name : .size }
             }
