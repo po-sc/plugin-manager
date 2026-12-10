@@ -337,8 +337,10 @@ extension RelatedFinder {
                         let longer = otherCanonAll.contains { $0.key.count > c.count && a.hasPrefix($0.key) && !$0.value.contains(i) }
                         if longer { continue }
                         let shared = (otherCanonAll[c] ?? []).contains { $0 != i }
-                        add(root + "/" + x, Hit(source: "bundle id", tier: shared ? .confirm : .auto,
-                                                 note: shared ? "общий идентификатор с другим плагином" : nil))
+                        let license = String(a.dropFirst(c.count)).hasPrefix("authorization")
+                        add(root + "/" + x, Hit(source: "bundle id", tier: shared || license ? .confirm : .auto,
+                                                 note: shared ? "общий идентификатор с другим плагином"
+                                                     : (license ? "активация лицензии — понадобится при переустановке" : nil)))
                     }
                 }
             }

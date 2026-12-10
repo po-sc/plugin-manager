@@ -114,12 +114,21 @@ struct IconButton: View {
 /// Кнопка панели инструментов (.btn).
 struct ToolButton: View {
     var title: String
+    var icon: String? = nil
     var pressed = false
+    var busy = false
     var action: () -> Void
     @State private var hover = false
     var body: some View {
         Button(action: action) {
-            Text(title)
+            HStack(spacing: 6) {
+                if busy {
+                    ProgressView().controlSize(.small).scaleEffect(0.7).frame(width: 14, height: 14)
+                } else if let icon {
+                    Image(systemName: icon).font(.system(size: 12, weight: .medium)).frame(width: 14)
+                }
+                Text(title)
+            }
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .foregroundStyle(pressed ? Theme.accent : Theme.fg)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Theme.panel))
@@ -135,11 +144,15 @@ struct ToolButton: View {
 /// Красная кнопка «Удалить в Корзину».
 struct DangerButton: View {
     var title: String
+    var icon: String? = "trash"
     var disabled = false
     var action: () -> Void
     var body: some View {
         Button(action: action) {
-            Text(title).fontWeight(.semibold)
+            HStack(spacing: 7) {
+                if let icon { Image(systemName: icon).font(.system(size: 12, weight: .semibold)) }
+                Text(title).fontWeight(.semibold)
+            }
                 .padding(.horizontal, 18).padding(.vertical, 8)
                 .foregroundStyle(.white)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Theme.danger))
@@ -154,11 +167,16 @@ struct DangerButton: View {
 
 struct LinkButton: View {
     var title: String
+    var icon: String? = nil
     var action: () -> Void
     @State private var hover = false
     var body: some View {
         Button(action: action) {
-            Text(title).underline().font(.system(size: 12.5)).foregroundStyle(hover ? Theme.fg : Theme.muted)
+            HStack(spacing: 4) {
+                if let icon { Image(systemName: icon).font(.system(size: 11, weight: .medium)) }
+                Text(title).underline()
+            }
+            .font(.system(size: 12.5)).foregroundStyle(hover ? Theme.fg : Theme.muted)
         }
         .buttonStyle(.plain)
         .onHover { hover = $0 }

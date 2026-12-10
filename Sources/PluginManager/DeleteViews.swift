@@ -1,7 +1,8 @@
 import SwiftUI
+import AppKit
 import PluginCore
 
-/// Нижняя панель: что выбрано, размер, «Отменить выбор» / «Удалить в Корзину»; после удаления — итог.
+/// Нижняя панель: что выбрано, размер, «Снять выбор» / «Удалить в Корзину»; после удаления — итог.
 struct SelectionBar: View {
     @EnvironmentObject var app: AppState
 
@@ -10,13 +11,23 @@ struct SelectionBar: View {
             if let d = app.done {
                 bar(color: d.isError ? Theme.danger : Theme.ok) {
                     Image(systemName: d.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .font(.system(size: 16))
                         .foregroundStyle(d.isError ? Theme.danger : Theme.ok)
-                    Text(d.text).font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Theme.fg)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    LinkButton(title: "Закрыть") { app.done = nil }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(d.text).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.fg)
+                        if let detail = d.detail {
+                            Text(detail).font(.system(size: 12)).foregroundStyle(Theme.muted)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if d.showTrash {
+                        ToolButton(title: "Открыть Корзину", icon: "trash") {
+                            NSWorkspace.shared.open(URL(fileURLWithPath: NSHomeDirectory() + "/.Trash"))
+                        }
+                    }
+                    LinkButton(title: "Закрыть", icon: "xmark") { app.done = nil }
                 }
             }
             if !app.selection.isEmpty || app.deleting {
@@ -28,10 +39,13 @@ struct SelectionBar: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     if app.deleting { ProgressView().controlSize(.small) }
-                    LinkButton(title: "Отменить выбор") { app.clearSelection() }.disabled(app.deleting)
-                    DangerButton(title: app.deleting ? "Удаляю…" : "Удалить в Корзину", disabled: app.deleting) {
+                    LinkButton(title: "Снять выбор", icon: "xmark.circle") { app.clearSelection() }
+                        .disabled(app.deleting)
+                        .help("Снять все галочки (⇧⌘D)")
+                    DangerButton(title: app.deleting ? "Удаляю…" : "Удалить в Корзину…", disabled: app.deleting) {
                         app.openConfirm()
                     }
+                    .help("Покажет всё, что уйдёт в Корзину, и спросит подтверждение")
                 }
             }
         }
@@ -52,7 +66,9 @@ struct SelectionBar: View {
     }
 }
 
-/// Лист подтверждения: все пути, которые уйдут, размер, пресеты и настройки.
+// MARK: - Подтверждение
+
+/// Лист подтверждения: все пути, которые уйдут, размер, данные плагинов.
 struct ConfirmSheet: View {
     @EnvironmentObject var app: AppState
     @Environment(\.dismiss) private var dismiss
@@ -69,7 +85,7 @@ struct ConfirmSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Удалить в Корзину?").font(.system(size: 18, weight: .bold))
-                Text("\(app.selectionTitle). Файлы будут перемещены в Корзину, их можно вернуть. Для системных файлов из /Library macOS один раз спросит пароль администратора.")
+                Text("\(app.selectionTitle). Всё можно вернуть из Корзины. Для системных файлов macOS спросит пароль администратора.")
                     .font(.system(size: 12.5)).foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -81,7 +97,7 @@ struct ConfirmSheet: View {
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(height: listHeight(lines: lines, max: 230))
+            .frame(height: listHeight(lines: lines, max: 170))
             .background(RoundedRectangle(cornerRadius: 8).fill(Theme.bg))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line))
 
@@ -99,12 +115,17 @@ struct ConfirmSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 720)
+        .frame(width: 740)
     }
 }
 
 func listHeight(lines: Int, max: CGFloat) -> CGFloat {
     min(CGFloat(lines) * 19 + 24, max)
+}
+
+/// Высота списка с заголовками групп и двухстрочными строками файлов.
+func itemsHeight(groups: Int, items: Int, max: CGFloat) -> CGFloat {
+    min(CGFloat(groups) * 26 + CGFloat(items) * 44 + 22, max)
 }
 
 struct PendingGroupView: View {
@@ -127,23 +148,24 @@ struct RelatedSection: View {
         let wholeEmpty = app.summary.whole.isEmpty
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Toggle(isOn: $app.withRelated) { Text("Также удалить пресеты, настройки, документацию и данные") }
+                Toggle(isOn: $app.withRelated) { Text("Удалить также данные плагинов: пресеты, настройки, документацию") }
                     .toggleStyle(.checkbox)
                     .disabled(wholeEmpty)
                 if app.withRelated && app.relatedLoading {
                     ProgressView().controlSize(.small)
-                    Text("ищу…").font(.system(size: 11.5)).foregroundStyle(Theme.muted)
+                    Text("ищу файлы плагинов (в первый раз — до 20 с)…").font(.system(size: 11.5)).foregroundStyle(Theme.muted)
                 }
             }
             if wholeEmpty {
                 Text("Доступно, когда плагин выбран целиком.").font(.system(size: 11.5)).foregroundStyle(Theme.muted)
             } else if app.withRelated && !app.relatedLoading {
                 if groups.isEmpty {
-                    Text("Пресетов и настроек с точным именем этих плагинов не найдено.")
+                    Text("Других файлов этих плагинов не найдено.")
                         .font(.system(size: 11.5)).foregroundStyle(Theme.muted)
                 } else {
-                    Text("удалить и их пресеты, настройки и данные (\(Fmt.n(extra.count, "элемент", "элемента", "элементов")), \(Fmt.size(extra.map(\.size).reduce(0, +))))")
-                        .font(.system(size: 12.5)).foregroundStyle(Theme.muted)
+                    let found = groups.flatMap(\.items)
+                    Text("Найдено: \(Fmt.n(found.count, "элемент", "элемента", "элементов")), \(Fmt.size(found.map(\.size).reduce(0, +))). Отмечено: \(extra.count).")
+                        .font(.system(size: 12)).foregroundStyle(Theme.muted)
                     RelatedList(groups: groups)
                 }
             }
@@ -151,58 +173,136 @@ struct RelatedSection: View {
     }
 }
 
+/// Пояснение к галочкам: что значит отмечено и не отмечено.
+struct TierLegend: View {
+    var body: some View {
+        HStack(spacing: 14) {
+            HStack(spacing: 5) {
+                TriCheckbox(state: .all, action: {}, label: "Пример").allowsHitTesting(false)
+                Text("точно")
+            }
+            HStack(spacing: 5) {
+                TriCheckbox(state: .none, action: {}, label: "Пример").allowsHitTesting(false)
+                Text("проверь сам — причина под путём")
+            }
+        }
+        .font(.system(size: 11.5)).foregroundStyle(Theme.muted)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 struct RelatedList: View {
+    @EnvironmentObject var app: AppState
     var groups: [RelatedGroup]
     var body: some View {
-        let lines = groups.count + groups.reduce(0) { $0 + $1.items.count }
+        let itemCount = groups.reduce(0) { $0 + $1.items.count }
+        let all = groups.flatMap(\.items).map(\.path)
         VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 14) {
+                LinkButton(title: "Выбрать все", icon: "checkmark.square") { app.relatedOff.subtract(all) }
+                LinkButton(title: "Снять все", icon: "square") { app.relatedOff.formUnion(all) }
+                Spacer()
+                TierLegend()
+            }
             ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 10) {
                     ForEach(groups) { g in
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("\(g.plugin.vendor) · \(g.plugin.name)").font(.system(size: 12, weight: .semibold))
-                            ForEach(g.items) { r in RelatedRow(item: r) }
+                        VStack(alignment: .leading, spacing: 4) {
+                            let paths = g.items.map(\.path)
+                            let on = paths.filter { !app.relatedOff.contains($0) }.count
+                            GroupHeader(title: "\(g.plugin.vendor) · \(g.plugin.name)", size: nil,
+                                        state: on == 0 ? .none : (on == paths.count ? .all : .some)) {
+                                if on == paths.count { app.relatedOff.formUnion(paths) } else { app.relatedOff.subtract(paths) }
+                            }
+                            ForEach(g.items) { r in
+                                let covered = app.coveredByParent(r.path)
+                                ItemRow(item: r, on: !app.relatedOff.contains(r.path) || covered, locked: covered) {
+                                    if app.relatedOff.contains(r.path) { app.relatedOff.remove(r.path) } else { app.relatedOff.insert(r.path) }
+                                }
+                                .padding(.leading, 23)
+                            }
                         }
                     }
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(height: listHeight(lines: lines, max: 190))
+            .frame(height: itemsHeight(groups: groups.count, items: itemCount, max: 200))
             .background(RoundedRectangle(cornerRadius: 8).fill(Theme.bg))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line))
-            Text("Найдено по квитанциям установщика и по точному имени плагина — в папках пользователя и системы, включая документацию и standalone-приложение. Общие файлы вендора и семейства, которые нужны другим плагинам, сюда не попадают. Сними галочку с того, что хочешь оставить.")
-                .font(.system(size: 11.5)).foregroundStyle(Theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }
 
-struct RelatedRow: View {
-    @EnvironmentObject var app: AppState
-    var item: RelatedItem
-
+struct GroupHeader: View {
+    var title: String
+    var size: Int64?
+    var state: AppState.Tri
+    var toggle: () -> Void
     var body: some View {
-        let covered = app.coveredByParent(item.path)
-        let on = !app.relatedOff.contains(item.path)
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            TriCheckbox(state: on || covered ? .all : .none, action: toggle, label: "Удалить этот файл")
-                .disabled(covered)
-                .opacity(covered ? 0.4 : 1)
-            Text(item.path).font(Theme.monoSmall).textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(item.note ?? (item.path.hasSuffix(".app") ? "приложение" : item.source))
-                .font(.system(size: 10.5)).foregroundStyle(Theme.muted)
-                .padding(.horizontal, 5).padding(.vertical, 1)
-                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
-                .fixedSize()
-            Text(Fmt.size(item.size)).font(Theme.monoSmall).foregroundStyle(Theme.muted)
+        HStack(spacing: 8) {
+            TriCheckbox(state: state, action: toggle, label: "Выбрать всю группу \(title)")
+            Text(title).font(.system(size: 12.5, weight: .semibold))
+            if let size { Text(Fmt.size(size)).font(Theme.monoSmall).foregroundStyle(Theme.muted) }
         }
     }
+}
 
-    private func toggle() {
-        if app.relatedOff.contains(item.path) { app.relatedOff.remove(item.path) } else { app.relatedOff.insert(item.path) }
+/// Строка найденного файла: галочка, путь, «Показать в Finder», размер; ниже — метка источника и причина.
+struct ItemRow: View {
+    var item: RelatedItem
+    var on: Bool
+    var locked = false
+    var toggle: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            TriCheckbox(state: on ? .all : .none, action: toggle, label: "Удалить этот элемент")
+                .disabled(locked)
+                .opacity(locked ? 0.4 : 1)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(item.path).font(Theme.monoSmall).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    IconButton(systemImage: "folder", help: "Показать в Finder") { Finder.reveal(item.path) }
+                    Text(Fmt.size(item.size)).font(Theme.monoSmall).foregroundStyle(Theme.muted)
+                        .frame(minWidth: 52, alignment: .trailing)
+                }
+                HStack(spacing: 6) {
+                    let tag = SourceTag.of(item)
+                    Text(tag.label)
+                        .font(.system(size: 10.5)).foregroundStyle(Theme.muted)
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
+                        .help(tag.help)
+                    if let note = item.note {
+                        Text(note).font(.system(size: 11))
+                            .foregroundStyle(item.tier == .confirm ? Theme.accent : Theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if locked {
+                        Text("входит в отмеченную папку выше").font(.system(size: 11)).foregroundStyle(Theme.muted)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Понятные метки источника и подсказки к ним.
+enum SourceTag {
+    static func of(_ item: RelatedItem) -> (label: String, help: String) {
+        if item.path.hasSuffix(".app") { return ("приложение", "Отдельное приложение этого плагина") }
+        switch item.source {
+        case "установщик": return ("из установщика", "Этот файл поставил установщик плагина (по квитанции macOS)")
+        case "bundle id": return ("идентификатор", "Файл назван идентификатором плагина (com.вендор.плагин)")
+        case "настройки": return ("настройки", "Файл настроек этого плагина")
+        case "настройки NKS": return ("реестр NI", "Запись о плагине для Komplete Kontrol / Maschine (Native Instruments)")
+        case "папка вендора": return ("папка вендора", "Найдено по имени плагина в папке его вендора")
+        case "без владельца": return ("ничьё", "Ни один установленный плагин этим не пользуется")
+        default: return ("по имени", "Найдено по имени плагина")
+        }
     }
 }
 
@@ -210,14 +310,18 @@ struct PathSizeLine: View {
     var path: String
     var size: Int64?
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(path).font(Theme.monoSmall).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
+            IconButton(systemImage: "folder", help: "Показать в Finder") { Finder.reveal(path) }
             Text(size.map(Fmt.size) ?? "…").font(Theme.monoSmall).foregroundStyle(Theme.muted)
+                .frame(minWidth: 52, alignment: .trailing)
         }
     }
 }
+
+// MARK: - Остатки удалённых плагинов
 
 /// Плашка над счётчиками: найдены остатки удалённых плагинов.
 struct LeftoversCallout: View {
@@ -225,15 +329,17 @@ struct LeftoversCallout: View {
     var body: some View {
         let total = app.leftovers.map(\.size).reduce(0, +)
         HStack(spacing: 12) {
-            Image(systemName: "shippingbox").foregroundStyle(Theme.accent)
+            Image(systemName: "shippingbox").font(.system(size: 16)).foregroundStyle(Theme.accent)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Остатки удалённых плагинов: \(app.leftovers.count) · \(Fmt.size(total))")
+                Text("Найдены остатки удалённых плагинов: \(Fmt.n(app.leftovers.count, "группа", "группы", "групп")), \(Fmt.size(total))")
                     .font(.system(size: 13.5, weight: .semibold))
-                Text("Плагинов уже нет, а их документация, пресеты и данные из установщика остались на диске.")
+                Text("Самих плагинов уже нет, а их файлы — настройки, пресеты, документация — остались на диске.")
                     .font(.system(size: 12)).foregroundStyle(Theme.muted)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            ToolButton(title: "Показать") { app.showLeftovers = true }
+            LinkButton(title: "Скрыть", icon: "eye.slash") { app.leftoversHidden = true }
+                .help("Скрыть до следующего сканирования")
+            ToolButton(title: "Посмотреть", icon: "list.bullet.rectangle") { app.openLeftovers() }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
         .background(RoundedRectangle(cornerRadius: 8).fill(Theme.panel))
@@ -249,31 +355,51 @@ struct LeftoversSheet: View {
     var body: some View {
         let chosen = Set(app.leftoversChosen)
         let size = app.leftovers.flatMap(\.items).filter { chosen.contains($0.path) }.map(\.size).reduce(0, +)
-        let lines = app.leftovers.count + app.leftovers.reduce(0) { $0 + $1.items.count }
-        VStack(alignment: .leading, spacing: 14) {
+        let itemCount = app.leftovers.reduce(0) { $0 + $1.items.count }
+        let all = app.leftovers.flatMap(\.items).map(\.path)
+        VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Остатки удалённых плагинов").font(.system(size: 18, weight: .bold))
-                Text("Самих плагинов уже нет, а их данные остались. С галочкой — то, что точно известно по квитанциям установщика macOS. Без галочки — найдено по признакам (записи NKS, настройки, папки вендора без плагинов): проверь и отметь сам. Системные папки Apple, приложения и общие данные установленных плагинов сюда не попадают.")
+                Text("Плагинов уже нет, а эти файлы остались. Всё уходит в Корзину — можно вернуть.")
                     .font(.system(size: 12.5)).foregroundStyle(Theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 14) {
+                LinkButton(title: "Выбрать все", icon: "checkmark.square") { app.leftoversOff = [] }
+                    .disabled(app.leftoversOff.isEmpty)
+                LinkButton(title: "Снять все", icon: "square") { app.leftoversOff = Set(all) }
+                    .disabled(chosen.isEmpty)
+                LinkButton(title: "Только надёжные", icon: "checkmark.shield") { app.resetLeftoverDefaults() }
+                    .help("Отметить только то, что известно точно")
+                Spacer()
+                TierLegend()
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
                     ForEach(app.leftovers) { l in
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("\(l.vendor) · \(l.name)").font(.system(size: 12.5, weight: .semibold))
-                            ForEach(l.items) { r in LeftoverRow(item: r) }
+                        VStack(alignment: .leading, spacing: 4) {
+                            let paths = l.items.map(\.path)
+                            let on = paths.filter { !app.leftoversOff.contains($0) }.count
+                            GroupHeader(title: "\(l.vendor) · \(l.name)", size: l.size,
+                                        state: on == 0 ? .none : (on == paths.count ? .all : .some)) {
+                                if on == paths.count { app.leftoversOff.formUnion(paths) } else { app.leftoversOff.subtract(paths) }
+                            }
+                            ForEach(l.items) { r in
+                                ItemRow(item: r, on: !app.leftoversOff.contains(r.path)) {
+                                    if app.leftoversOff.contains(r.path) { app.leftoversOff.remove(r.path) } else { app.leftoversOff.insert(r.path) }
+                                }
+                                .padding(.leading, 23)
+                            }
                         }
                     }
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(height: listHeight(lines: lines, max: 320))
+            .frame(height: itemsHeight(groups: app.leftovers.count, items: itemCount, max: 360))
             .background(RoundedRectangle(cornerRadius: 8).fill(Theme.bg))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line))
             HStack {
-                Text("Выбрано: \(Fmt.n(chosen.count, "элемент", "элемента", "элементов")), \(Fmt.size(size))")
+                Text("Выбрано: \(Fmt.n(chosen.count, "элемент", "элемента", "элементов")) из \(all.count), \(Fmt.size(size))")
                     .font(.system(size: 13, weight: .semibold)).monospacedDigit()
                 Spacer()
                 Button("Отмена") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -281,28 +407,6 @@ struct LeftoversSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 720)
-    }
-}
-
-struct LeftoverRow: View {
-    @EnvironmentObject var app: AppState
-    var item: RelatedItem
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            TriCheckbox(state: app.leftoversOff.contains(item.path) ? .none : .all, action: {
-                if app.leftoversOff.contains(item.path) { app.leftoversOff.remove(item.path) } else { app.leftoversOff.insert(item.path) }
-            }, label: "Удалить этот элемент")
-            Text(item.path).font(Theme.monoSmall).textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(item.note ?? item.source)
-                .font(.system(size: 10.5)).foregroundStyle(Theme.muted)
-                .padding(.horizontal, 5).padding(.vertical, 1)
-                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
-                .fixedSize()
-            IconButton(systemImage: "folder", help: "Показать в Finder") { Finder.reveal(item.path) }
-            Text(Fmt.size(item.size)).font(Theme.monoSmall).foregroundStyle(Theme.muted)
-        }
+        .frame(width: 740)
     }
 }

@@ -33,5 +33,5 @@ jobs:
           else
             gh release create "$GITHUB_REF_NAME" dist/PluginManager.zip \
               --title "Plugin Manager $GITHUB_REF_NAME" \
-              --notes "Скачай PluginManager.zip, распакуй и перетащи «Plugin Manager» в «Программы». Первый запуск: правой кнопкой → «Открыть» → «Открыть»."
+              --notes "Скачай PluginManager.zip, распакуй и перетащи «Plugin Manager» в «Программы». Первый запуск: двойной щелчок → «Готово» → Системные настройки → Конфиденциальность и безопасность → «Всё равно открыть»."
           fi

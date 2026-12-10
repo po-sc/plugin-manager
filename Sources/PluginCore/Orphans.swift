@@ -387,11 +387,14 @@ extension RelatedFinder.Context {
                 if vendorHasApp(x) || denied(q) || underPluginRoot(q) || containsPluginStuff(q) { continue }
                 // Реестры (Native Instruments Service Center / installed_products) — только по записям, не целиком
                 if ["Service Center", "installed_products"].contains(where: { list(q).contains($0) }) { continue }
-                // Внутри данные установленных плагинов (UAD-файлы в папке Softube) — папку целиком не предлагаем
-                if !walk(q).filter({ e in e.owners.contains { $0 < f.allPlugins.count } }).isEmpty {
-                    // Здесь лежат данные установленного плагина — значит это аудио-вендор: ничьи файлы рядом — его остатки
+                // Внутри данные установленного плагина (UAD Tube-Tech в папке Softube — движок Softube) — папка используется:
+                // остальные файлы там — общие настройки этого движка, не остаток
+                let usedBy = walk(q).flatMap { $0.owners.filter { $0 < f.allPlugins.count } }
+                if let j = usedBy.first {
+                    // Показываем ничьи файлы рядом, но предупреждаем: они могут быть общими с установленным плагином
                     for y in list(q) where !y.hasPrefix(".") && y != "Icon\r" && owners(y, allowShort: true).best == 0 {
-                        add(vendor: x, name: "данные вендора", path: q + "/" + y, note: "у вендора нет установленных плагинов — проверь")
+                        add(vendor: x, name: "данные вендора", path: q + "/" + y,
+                            note: "рядом данные установленного «\(plugins[j].name)» — возможно, общие")
                     }
                     continue
                 }

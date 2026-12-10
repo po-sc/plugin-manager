@@ -65,6 +65,7 @@ struct PluginManagerApp: App {
                     .disabled(!app.canRescan)
                 Button("Экспорт списка…") { app.exportCSV() }
                     .keyboardShortcut("e", modifiers: .command)
+                    .disabled(!app.canExport)
             }
             CommandGroup(after: .pasteboard) {
                 Divider()
@@ -72,7 +73,7 @@ struct PluginManagerApp: App {
                     .keyboardShortcut("f", modifiers: .command)
                 Button("Снять выбор") { app.clearSelection() }
                     .keyboardShortcut("d", modifiers: [.command, .shift])
-                    .disabled(app.selection.isEmpty)
+                    .disabled(app.selection.isEmpty || app.deleting)
             }
             CommandGroup(replacing: .help) {}
         }
@@ -86,4 +87,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
+
+    /// Не выходить посреди переноса в Корзину.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard AppState.busyDeleting else { return .terminateNow }
+        let a = NSAlert()
+        a.messageText = "Идёт перенос в Корзину"
+        a.informativeText = "Дождись окончания, чтобы ничего не осталось наполовину."
+        a.addButton(withTitle: "Подождать")
+        a.addButton(withTitle: "Выйти всё равно")
+        return a.runModal() == .alertFirstButtonReturn ? .terminateCancel : .terminateNow
+    }
 }

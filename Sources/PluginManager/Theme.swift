@@ -10,7 +10,7 @@ enum Theme {
     static let fg = dyn(0x24221f, 0xebe7df)
     static let muted = dyn(0x6d6860, 0xa29c92)
     static let accent = dyn(0xc76a12, 0xf0952e)
-    static let danger = dyn(0xb8322a, 0xef6a5f)
+    static let danger = dyn(0xb8322a, 0xd9483c)
     static let ok = dyn(0x2c8a5a, 0x5cc890)
 
     static func color(_ f: PluginFormat) -> Color {

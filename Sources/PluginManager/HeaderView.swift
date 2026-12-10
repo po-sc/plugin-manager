@@ -8,19 +8,22 @@ struct HeaderView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let w = app.result?.wavesAAXWarning { WavesCallout(w: w) }
-            if !app.leftovers.isEmpty { LeftoversCallout() }
+            if !app.leftovers.isEmpty && !app.leftoversHidden { LeftoversCallout() }
             Meters()
             HStack(spacing: 8) {
-                ToolButton(title: "Нет в VST3", pressed: app.missingVST3) { app.missingVST3.toggle() }
+                ToolButton(title: "Без VST3", icon: app.missingVST3 ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle", pressed: app.missingVST3) { app.missingVST3.toggle() }
                     .help("Показать только плагины без VST3")
-                ToolButton(title: "Раскрыть все") { app.expandAll() }
-                ToolButton(title: "Свернуть все") { app.collapseAll() }
+                ToolButton(title: "Раскрыть все", icon: "rectangle.expand.vertical") { app.expandAll() }
+                    .help("Раскрыть всех вендоров")
+                ToolButton(title: "Свернуть все", icon: "rectangle.compress.vertical") { app.collapseAll() }
+                    .help("Свернуть всех вендоров")
                 Spacer(minLength: 8)
-                ToolButton(title: "Экспорт списка") { app.exportCSV() }
-                    .help("Сохранить CSV: вендор, плагин, версия, форматы, пути")
-                ToolButton(title: app.scanning ? "Сканирую…" : "Пересканировать") { app.rescan() }
+                ToolButton(title: "Экспорт списка", icon: "square.and.arrow.up") { app.exportCSV() }
+                    .disabled(!app.canExport)
+                    .help("Сохранить весь список в CSV для Excel/Numbers: вендор, плагин, версия, форматы, пути (⌘E)")
+                ToolButton(title: app.scanning ? "Сканирую…" : "Пересканировать", icon: "arrow.clockwise", busy: app.scanning) { app.rescan() }
                     .disabled(!app.canRescan)
-                    .help("Cmd+R")
+                    .help("Пересканировать папки плагинов (⌘R)")
             }
             StatusLine()
         }
@@ -62,6 +65,8 @@ struct Meters: View {
 }
 
 struct Meter: View {
+    @EnvironmentObject var app: AppState
+    var loading: Bool { app.result == nil }
     var key: String
     var value: Int
     var hint: String
@@ -74,7 +79,7 @@ struct Meter: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(key.uppercased()).font(.system(size: 10.5, weight: .semibold)).tracking(0.8)
                     .foregroundStyle(color ?? Theme.muted)
-                Text("\(value)").font(.system(size: 22, weight: .bold)).monospacedDigit().foregroundStyle(Theme.fg)
+                Text(loading ? "–" : "\(value)").font(.system(size: 22, weight: .bold)).monospacedDigit().foregroundStyle(Theme.fg)
                 Text(hint).font(.system(size: 11)).foregroundStyle(Theme.muted).lineLimit(1)
             }
             .padding(.horizontal, 12).padding(.vertical, 9)
@@ -95,6 +100,10 @@ struct StatusLine: View {
         HStack(spacing: 6) {
             Text(text).font(.system(size: 12.5)).monospacedDigit().foregroundStyle(Theme.muted)
             if app.scanning { ProgressView().controlSize(.small).scaleEffect(0.8) }
+            if app.leftoversLoading && app.result != nil {
+                Text("· ищу остатки удалённых плагинов…").font(.system(size: 12.5)).foregroundStyle(Theme.muted)
+                ProgressView().controlSize(.small).scaleEffect(0.7)
+            }
         }
     }
 

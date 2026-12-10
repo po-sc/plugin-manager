@@ -19,7 +19,7 @@ struct PluginListView: View {
                     Image(systemName: "magnifyingglass").font(.system(size: 28)).foregroundStyle(Theme.muted)
                     Text(app.totalPlugins == 0 ? "Плагины не найдены." : "Ничего не найдено. Попробуй другой запрос или сбрось фильтры.")
                         .foregroundStyle(Theme.muted)
-                    if app.hasFilters { ToolButton(title: "Сбросить фильтры") { app.resetFilters() } }
+                    if app.hasFilters { ToolButton(title: "Сбросить фильтры", icon: "xmark.circle") { app.resetFilters() } }
                 }
                 .frame(maxWidth: .infinity).padding(.top, 60)
             } else {
@@ -77,6 +77,10 @@ struct VendorHeader: View {
         .background(CardBackground(top: true, bottom: !open))
         .contentShape(Rectangle())
         .onTapGesture { withAnimation(.easeOut(duration: 0.12)) { app.toggleVendor(vendor.vendor) } }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(vendor.vendor), \(Fmt.n(visible.count, "плагин", "плагина", "плагинов"))")
+        .accessibilityAction { app.toggleVendor(vendor.vendor) }
+        .accessibilityAction(named: open ? "Свернуть" : "Раскрыть") { app.toggleVendor(vendor.vendor) }
         .accessibilityAddTraits(.isButton)
     }
 }
@@ -106,13 +110,20 @@ struct PluginRow: View {
     var body: some View {
         let files = plugin.ownFiles
         let st = app.state(of: files)
+        let open = app.expandedPlugins.contains(plugin.id)
         HStack(spacing: 0) {
+            // Стрелка: строка раскрывается и показывает файлы
+            Image(systemName: "chevron.right")
+                .font(.system(size: 8.5, weight: .bold)).foregroundStyle(Theme.muted.opacity(hover || open ? 1 : 0.55))
+                .rotationEffect(.degrees(open ? 90 : 0))
+                .frame(width: 14)
+                .padding(.leading, 4).padding(.trailing, 4)
             Group {
                 if files.isEmpty { Spacer() } else {
                     TriCheckbox(state: st, action: { app.toggle(files) }, label: "Выбрать \(plugin.name)")
                 }
             }
-            .frame(width: 15).padding(.leading, 22).padding(.trailing, 14)
+            .frame(width: 15).padding(.trailing, 14)
             HStack(spacing: 6) {
                 Text(plugin.name).fontWeight(.semibold).foregroundStyle(Theme.fg).lineLimit(1)
                 if !plugin.version.isEmpty {
@@ -136,7 +147,12 @@ struct PluginRow: View {
         .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1).padding(.horizontal, 1) }
         .contentShape(Rectangle())
         .onHover { hover = $0 }
-        .onTapGesture { app.togglePlugin(plugin.id) }
+        .onTapGesture { withAnimation(.easeOut(duration: 0.12)) { app.togglePlugin(plugin.id) } }
+        .help(open ? "Скрыть файлы" : "Показать файлы плагина")
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(plugin.name + (plugin.version.isEmpty ? "" : ", версия " + plugin.version))
+        .accessibilityAction { app.togglePlugin(plugin.id) }
+        .accessibilityAction(named: open ? "Скрыть файлы" : "Показать файлы") { app.togglePlugin(plugin.id) }
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Показать файлы")
     }
@@ -212,11 +228,29 @@ struct FileLine: View {
 }
 
 struct Footnote: View {
+    @State private var open = false
     var body: some View {
-        Text("Пустой кружок значит, что файл формата есть, но отключён: лежит в «Plug-Ins (Unused)», и Pro Tools его не загружает. Waves: сами плагины лежат в /Applications/Waves/Plug-Ins V…, а DAW видит их через WaveShell той же версии (плагину 16.7 нужна WaveShell 16.7); при удалении Waves-плагина удаляется только его бандл, общие WaveShell не трогаются. Моно и сайдчейн-варианты (Mono, SC, (m)) объединены с основным плагином, их файлы видны в путях.")
+        DisclosureGroup(isExpanded: $open) {
+            VStack(alignment: .leading, spacing: 6) {
+                legend(Circle().fill(Theme.color(.AU)).frame(width: 10, height: 10), "формат есть")
+                legend(Circle().strokeBorder(Theme.color(.AU), lineWidth: 2).frame(width: 10, height: 10),
+                       "формат есть, но отключён: лежит в «Plug-Ins (Unused)», Pro Tools его не загружает")
+                legend(Text("–").foregroundStyle(Theme.line), "формата нет")
+                Text("Waves: сами плагины лежат в /Applications/Waves/Plug-Ins V…, а DAW видит их через общую WaveShell той же версии. Удаляется только бандл плагина, WaveShell не трогается.")
+                Text("Моно и сайдчейн-варианты (Mono, SC, (m)) объединены с основным плагином — их файлы видны, если раскрыть строку.")
+                Text("Клик по вендору раскрывает его плагины, клик по плагину — его файлы. Галочки: на вендоре — все его плагины, на плагине — все файлы, на файле — только этот формат.")
+            }
             .font(.system(size: 12)).foregroundStyle(Theme.muted)
-            .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.bottom, 16)
+            .padding(.top, 6)
+        } label: {
+            Text("Что значат кружки, галочки и строки?").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.bottom, 16)
+    }
+
+    private func legend<V: View>(_ v: V, _ t: String) -> some View {
+        HStack(spacing: 8) { v.frame(width: 14); Text(t) }
     }
 }

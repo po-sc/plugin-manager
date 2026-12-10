@@ -46,7 +46,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
-  <key>NSAppleEventsUsageDescription</key><string>Нужно, чтобы перенести системные плагины в Корзину с паролем администратора.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>Чтобы найти пресеты плагинов в папке «Документы» (они показываются без галочки, решаешь ты).</string>
+  <key>NSMusicFolderUsageDescription</key><string>Чтобы найти пресеты и настройки плагинов в папке «Музыка».</string>
+  <key>NSDesktopFolderUsageDescription</key><string>Чтобы найти данные плагинов, если они лежат на Рабочем столе.</string>
   <key>NSHumanReadableCopyright</key><string>© 2026 poscripty</string>
 </dict>
 </plist>

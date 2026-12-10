@@ -25,6 +25,7 @@ struct TrashOutcome {
 enum Trasher {
     static func trash(plugin pluginPaths: [String], related: [String]) async -> TrashOutcome {
         var out = TrashOutcome()
+        Trasher.lastError = nil
         let fm = FileManager.default
         let exists: @Sendable (String) -> Bool = { (try? FileManager.default.attributesOfItem(atPath: $0)) != nil }
 
@@ -58,7 +59,13 @@ enum Trasher {
         // 3. Пресеты и настройки — только когда плагины ушли целиком
         if pluginPaths.allSatisfy({ !exists($0) }) {
             let deniedRelated = await trashItems(related.filter(exists))
-            if !deniedRelated.isEmpty, case .failed(let msg, _) = await runAdmin(deniedRelated) { out.error = msg }
+            if !deniedRelated.isEmpty {
+                switch await runAdmin(deniedRelated) {
+                case .ok(let f): out.adminFolder = out.adminFolder ?? f
+                case .cancelled: out.cancelled = true
+                case .failed(let m, let f): out.error = m; out.adminFolder = out.adminFolder ?? f
+                }
+            }
         } else {
             out.keptRelated = related.filter(exists)
         }
@@ -67,6 +74,7 @@ enum Trasher {
             if out.keptRelated.contains(p) { continue }
             if exists(p) { out.failed.append(p) } else { out.trashed.append(p) }
         }
+        if out.error == nil && !out.failed.isEmpty { out.error = Trasher.lastError }
 
         // 4. Опустевшие папки вендора — тоже в Корзину (без пароля; системные пустые папки остаются)
         let finder = RelatedFinder(allPlugins: [])
@@ -77,6 +85,9 @@ enum Trasher {
     }
 
     /// trashItem для каждого пути; возвращает пути, которым не хватило прав (их можно добить паролем).
+    /// Последняя ошибка, не связанная с правами (диск только для чтения, iCloud…), — для «Причина:».
+    nonisolated(unsafe) static var lastError: String?
+
     private static func trashItems(_ paths: [String]) async -> [String] {
         await Task.detached(priority: .userInitiated) {
             var denied: [String] = []
@@ -84,7 +95,7 @@ enum Trasher {
                 do {
                     try FileManager.default.trashItem(at: URL(fileURLWithPath: p), resultingItemURL: nil)
                 } catch {
-                    if isPermissionError(error) { denied.append(p) }
+                    if isPermissionError(error) { denied.append(p) } else { Trasher.lastError = error.localizedDescription }
                 }
             }
             return denied
@@ -101,20 +112,32 @@ enum Trasher {
 
     enum AdminResult { case ok(String), cancelled, failed(String, String?) }
 
-    /// `do shell script … with administrator privileges`: mv в ~/.Trash/Plugin Manager <дата>/ + chown пользователю.
-    @MainActor
-    static func runAdmin(_ paths: [String]) -> AdminResult {
-        let folder = NSHomeDirectory() + "/.Trash/" + AdminTrash.folderName()
+    /// `do shell script … with administrator privileges` через osascript в отдельном процессе — окно не замирает,
+    /// пока открыт запрос пароля. mv в новую папку ~/.Trash/Plugin Manager <дата>[ (n)]/ + chown пользователю.
+    static func runAdmin(_ paths: [String]) async -> AdminResult {
+        let base = NSHomeDirectory() + "/.Trash/" + AdminTrash.folderName()
+        var folder = base, n = 2
+        while FileManager.default.fileExists(atPath: folder) { folder = "\(base) (\(n))"; n += 1 }
         let cmd = AdminTrash.shellCommand(paths: paths, trashFolder: folder, owner: NSUserName())
-        guard let script = NSAppleScript(source: AdminTrash.appleScript(shellCommand: cmd)) else {
-            return .failed("не удалось подготовить AppleScript", nil)
-        }
-        var err: NSDictionary?
-        script.executeAndReturnError(&err)
+        let source = AdminTrash.appleScript(shellCommand: cmd)
+        let (status, errText) = await Task.detached(priority: .userInitiated) { () -> (Int32, String) in
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            p.arguments = ["-e", source]
+            let err = Pipe()
+            p.standardError = err
+            p.standardOutput = FileHandle.nullDevice
+            do { try p.run() } catch { return (-1, error.localizedDescription) }
+            let data = err.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            return (p.terminationStatus, String(decoding: data, as: UTF8.self))
+        }.value
         let made = FileManager.default.fileExists(atPath: folder) ? folder : nil
-        guard let e = err else { return .ok(folder) }
-        if (e[NSAppleScript.errorNumber] as? Int) == -128 { return .cancelled }
-        return .failed((e[NSAppleScript.errorMessage] as? String) ?? "ошибка AppleScript", made)
+        if status == 0 { return .ok(folder) }
+        if errText.contains("-128") { return .cancelled }
+        let msg = errText.replacingOccurrences(of: #"^\d+:\d+: execution error: "#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return .failed(msg.isEmpty ? "ошибка переноса с правами администратора" : msg, made)
     }
 }
 

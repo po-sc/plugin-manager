@@ -59,8 +59,10 @@ public enum AdminTrash {
 /// Экспорт списка в CSV (вендор, плагин, версия, форматы, пути).
 public enum CSVExport {
     public static func csv(_ vendors: [VendorGroup]) -> String {
-        func q(_ s: String) -> String {
-            s.contains(where: { $0 == "," || $0 == "\"" || $0 == "\n" || $0 == ";" }) ? "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : s
+        func q(_ raw: String) -> String {
+            // Имя, начинающееся с = + - @, Excel принял бы за формулу
+            let s = ["=", "+", "-", "@"].contains(where: { raw.hasPrefix($0) }) ? "'" + raw : raw
+            return s.contains(where: { $0 == "," || $0 == "\"" || $0 == "\n" || $0 == ";" }) ? "\"" + s.replacingOccurrences(of: "\"", with: "\"\"") + "\"" : s
         }
         // «;» — разделитель, который русский Excel понимает без мастера импорта
         var lines = ["Вендор;Плагин;Версия;Форматы;Пути"]

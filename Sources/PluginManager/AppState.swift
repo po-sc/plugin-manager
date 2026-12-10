@@ -21,6 +21,10 @@ enum ListRow: Identifiable {
 struct DoneMessage: Equatable {
     var text: String
     var isError: Bool
+    /// Подробности второй строкой (куда ушли системные файлы и т. п.).
+    var detail: String? = nil
+    /// Показать кнопку «Открыть Корзину».
+    var showTrash = false
 }
 
 struct RelatedGroup: Identifiable {
@@ -61,7 +65,8 @@ final class AppState: ObservableObject {
     @Published private(set) var related: [String: [RelatedItem]] = [:]
     @Published private(set) var relatedLoading = false
     @Published var relatedOff: Set<String> = []
-    @Published private(set) var deleting = false
+    @Published private(set) var deleting = false { didSet { AppState.busyDeleting = deleting } }
+    nonisolated(unsafe) static var busyDeleting = false
     @Published var done: DoneMessage?
 
     // Остатки удалённых плагинов (по квитанциям установщика)
@@ -212,7 +217,7 @@ final class AppState: ObservableObject {
 
     func toggle(_ files: [String]) { setSelected(files, state(of: files) != .all) }
 
-    func clearSelection() { selection = []; relatedOff = [] }
+    func clearSelection() { selection = []; relatedOff = []; related = [:]; relatedFor = [] }
 
     var selectionTitle: String {
         let (w, p) = summary
@@ -255,16 +260,21 @@ final class AppState: ObservableObject {
                 sizes.merge(computed) { a, _ in a }
             }
         }
-        if withRelated { loadRelated() }
+        if withRelated && showConfirm { loadRelated() }
     }
 
     // MARK: Пресеты и настройки
+
+    /// Пути уровня «проверь» — по умолчанию без галочки.
+    private var confirmDefaults: Set<String> {
+        Set(related.values.flatMap { $0.filter { $0.tier == .confirm }.map(\.path) })
+    }
 
     func openConfirm() {
         guard !selection.isEmpty, !deleting else { return }
         done = nil
         withRelated = false
-        relatedOff = []
+        relatedOff = confirmDefaults   // «проверь» — снова без галочки при каждом открытии
         showConfirm = true
     }
 
@@ -348,12 +358,14 @@ final class AppState: ObservableObject {
                 if goneWhole > 0 { parts.append(Fmt.n(goneWhole, "плагин", "плагина", "плагинов")) }
                 if partialDone > 0 { parts.append("отдельные форматы у " + Fmt.n(partialDone, "плагина", "плагинов", "плагинов")) }
                 var t = "Готово: " + (parts.isEmpty ? "файлы" : parts.joined(separator: " и ")) + " в Корзине"
-                if !rel.isEmpty { t += " вместе с пресетами и настройками" }
+                if !rel.isEmpty { t += " вместе с данными" }
                 t += ". Перезапусти DAW, чтобы она перестала их видеть."
-                if let f = outcome.adminFolderName { t += " Системные файлы — в Корзине, в папке «\(f)»." }
-                if !outcome.keptRelated.isEmpty { t += " Пресеты не тронуты." }
-                if !outcome.emptyFolders.isEmpty { t += " Заодно убраны опустевшие папки вендора: \(outcome.emptyFolders.count)." }
-                done = DoneMessage(text: t, isError: false)
+                var d: [String] = []
+                if let f = outcome.adminFolderName { d.append("Системные файлы — в Корзине, в папке «\(f)».") }
+                if !outcome.keptRelated.isEmpty { d.append("Пресеты не тронуты.") }
+                if !outcome.emptyFolders.isEmpty { d.append("Опустевших папок вендора убрано: \(outcome.emptyFolders.count).") }
+                d.append("Передумал — верни из Корзины.")
+                done = DoneMessage(text: t, isError: false, detail: d.joined(separator: " "), showTrash: true)
             } else {
                 let n = outcome.failed.count
                 var t: String
@@ -364,7 +376,7 @@ final class AppState: ObservableObject {
                     if outcome.cancelled { t += "Ввод пароля отменён." } else if let e = outcome.error { t += "Причина: \(e)" }
                     if !outcome.keptRelated.isEmpty { t += " Пресеты и настройки не тронуты, раз плагин удалился не полностью." }
                 }
-                done = DoneMessage(text: t, isError: true)
+                done = DoneMessage(text: t, isError: true, showTrash: !outcome.trashed.isEmpty)
             }
         }
     }
@@ -372,20 +384,40 @@ final class AppState: ObservableObject {
     // MARK: Остатки удалённых плагинов
 
     private var leftoversTask: Task<Void, Never>?
+    @Published private(set) var leftoversLoading = false
+    /// Плашку остатков скрыли до следующего сканирования.
+    @Published var leftoversHidden = false
 
     func refreshLeftovers() {
         guard let r = result else { return }
         let all = r.plugins
         let receipts = receiptsTask
         leftoversTask?.cancel()
+        leftoversLoading = true
+        leftoversHidden = false
         leftoversTask = Task {
             let index = await receipts.value
             let found = await Task.detached(priority: .utility) { RelatedFinder(allPlugins: all, receipts: index).leftovers() }.value
             guard !Task.isCancelled else { return }
-            leftovers = found
-            leftoversOff = leftoversOff.intersection(Set(found.flatMap { $0.items.map(\.path) }))
-                .union(found.flatMap { $0.items.filter { $0.tier == .confirm }.map(\.path) })
+            // Сначала то, что известно точно, потом крупное
+            leftovers = found.sorted { a, b in
+                let ca = a.items.contains { $0.tier == .auto }, cb = b.items.contains { $0.tier == .auto }
+                return ca != cb ? ca : a.size > b.size
+            }
+            resetLeftoverDefaults()
+            leftoversLoading = false
         }
+    }
+
+    /// Галочки по умолчанию: отмечено только надёжное.
+    func resetLeftoverDefaults() {
+        leftoversOff = Set(leftovers.flatMap { $0.items.filter { $0.tier == .confirm }.map(\.path) })
+    }
+
+    func openLeftovers() {
+        guard !deleting else { return }
+        resetLeftoverDefaults()
+        showLeftovers = true
     }
 
     var leftoversChosen: [String] {
@@ -405,26 +437,32 @@ final class AppState: ObservableObject {
             if outcome.cancelled && outcome.trashed.isEmpty {
                 done = DoneMessage(text: "Ввод пароля отменён — остатки не тронуты.", isError: true)
             } else if outcome.failed.isEmpty {
-                var t = "Готово: остатки (\(Fmt.n(outcome.trashed.count, "элемент", "элемента", "элементов"))) в Корзине."
-                if !outcome.emptyFolders.isEmpty { t += " Опустевших папок вендора убрано: \(outcome.emptyFolders.count)." }
-                if let f = outcome.adminFolderName { t += " Системные — в папке «\(f)»." }
-                done = DoneMessage(text: t, isError: false)
+                let t = "Готово: остатки (\(Fmt.n(outcome.trashed.count, "элемент", "элемента", "элементов"))) в Корзине."
+                var d: [String] = []
+                if !outcome.emptyFolders.isEmpty { d.append("Опустевших папок вендора убрано: \(outcome.emptyFolders.count).") }
+                if let f = outcome.adminFolderName { d.append("Системные — в Корзине, в папке «\(f)».") }
+                done = DoneMessage(text: t, isError: false, detail: d.isEmpty ? nil : d.joined(separator: " "), showTrash: true)
             } else {
-                done = DoneMessage(text: "Не всё удалилось: \(Fmt.n(outcome.failed.count, "элемент", "элемента", "элементов")) на месте. \(outcome.error ?? "")", isError: true)
+                var t = "Не всё удалилось: \(Fmt.n(outcome.failed.count, "элемент", "элемента", "элементов")) на месте."
+                if outcome.cancelled { t += " Ввод пароля отменён." } else if let e = outcome.error { t += " Причина: \(e)" }
+                done = DoneMessage(text: t, isError: true, showTrash: !outcome.trashed.isEmpty)
             }
         }
     }
 
     // MARK: Экспорт
 
+    var canExport: Bool { result != nil && !deleting && !showConfirm && !showLeftovers }
+
     func exportCSV() {
+        guard canExport else { return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "Плагины на Mac.csv"
         panel.allowedContentTypes = [.commaSeparatedText]
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             try CSVExport.csv(vendors).write(to: url, atomically: true, encoding: .utf8)
-            done = DoneMessage(text: "Список сохранён: \(url.lastPathComponent)", isError: false)
+            done = DoneMessage(text: "Список сохранён: \(url.lastPathComponent)", isError: false, detail: "Весь список, без учёта фильтров.")
         } catch {
             done = DoneMessage(text: "Не получилось сохранить CSV: \(error.localizedDescription)", isError: true)
         }
