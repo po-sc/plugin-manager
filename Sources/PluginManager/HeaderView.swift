@@ -19,6 +19,7 @@ struct HeaderView: View {
                     .help("Установленные или обновлённые за последние 30 дней")
                 SortMenu()
                 Spacer(minLength: 8)
+                SelectShownButton()
                 IconButton(systemImage: "rectangle.expand.vertical", help: "Раскрыть всех вендоров") { app.expandAll() }
                 IconButton(systemImage: "rectangle.compress.vertical", help: "Свернуть всех вендоров") { app.collapseAll() }
             }
@@ -144,17 +145,64 @@ struct WavesCallout: View {
     }
 }
 
+/// Галочка в углу плитки: отметить все файлы этого формата (или все плагины для «Всего»). Повторно — снять.
+struct TileCheckbox: View {
+    @EnvironmentObject var app: AppState
+    var format: PluginFormat?
+    var body: some View {
+        let files = app.formatSelectionFiles(format)
+        let name = format?.rawValue ?? "все плагины"
+        if !files.isEmpty && app.result != nil {
+            TriCheckbox(state: app.state(of: files), action: { app.toggle(files) },
+                        label: format == nil ? "Выбрать все плагины" : "Выбрать все \(name)")
+                .padding(9)
+                .help(format == nil ? "Отметить все плагины (ещё раз — снять)"
+                      : "Отметить все файлы \(name) (ещё раз — снять). Waves не входят: у них один файл на все форматы")
+                .disabled(app.deleting)
+        }
+    }
+}
+
+/// «Выбрать все показанные» — всё, что сейчас в списке после поиска и фильтров.
+struct SelectShownButton: View {
+    @EnvironmentObject var app: AppState
+    @State private var hover = false
+    var body: some View {
+        let files = app.shownFiles
+        let st = app.state(of: files)
+        Button { app.toggle(files) } label: {
+            HStack(spacing: 6) {
+                TriCheckbox(state: st, action: { app.toggle(files) }, label: "Выбрать все показанные").allowsHitTesting(false)
+                Text("Выбрать все показанные")   // подпись постоянная — ряд не «плывёт»; состояние видно по галочке
+                    .font(.system(size: 12.5)).foregroundStyle(hover ? Theme.fg : Theme.muted)
+            }
+            .padding(.horizontal, 8).frame(height: UI.chipHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .disabled(files.isEmpty || app.deleting)
+        .help(app.formatFilter.map { "Отметить файлы \($0.rawValue) у всех показанных плагинов (Waves не входят)" }
+              ?? "Отметить все плагины, которые сейчас в списке (с учётом поиска и фильтров)")
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Выбрать все показанные")
+        .accessibilityValue(st == .all ? "выбрано" : st == .some ? "частично" : "не выбрано")
+    }
+}
+
 struct Meters: View {
     @EnvironmentObject var app: AppState
     var body: some View {
         HStack(spacing: 10) {
             Meter(key: "Всего", value: "\(app.totalPlugins)", hint: Fmt.n(app.vendors.count, "вендор", "вендора", "вендоров"),
                   color: nil, icon: "square.stack.3d.up.fill", pressed: app.formatFilter == nil) { app.formatFilter = nil }
+                .overlay(alignment: .topTrailing) { TileCheckbox(format: nil) }
             ForEach(PluginFormat.allCases, id: \.self) { f in
                 Meter(key: f.rawValue, value: "\(app.count(f))", hint: f.hint, color: Theme.color(f), icon: nil,
                       pressed: app.formatFilter == f) {
                     withAnimation(.easeOut(duration: 0.15)) { app.formatFilter = app.formatFilter == f ? nil : f }
                 }
+                .overlay(alignment: .topTrailing) { TileCheckbox(format: f) }
             }
             Meter(key: "Место", value: app.pluginSizes.isEmpty ? "…" : Fmt.size(app.totalSize),
                   hint: app.sizesLoading ? "считаю…" : "все плагины", color: nil, icon: "internaldrive.fill",

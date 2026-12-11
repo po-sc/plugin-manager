@@ -277,6 +277,20 @@ final class AppState: ObservableObject {
 
     func toggle(_ files: [String]) { setSelected(files, state(of: files) != .all) }
 
+    /// Файлы формата `f` у плагинов (nil — все файлы плагинов). Waves при выборе по формату не берутся:
+    /// у Waves один бандл на все форматы — «все AU» удалили бы плагин целиком.
+    func formatFiles(_ f: PluginFormat?, in plugins: [Plugin]) -> [String] {
+        guard let f else { return plugins.flatMap(\.ownFiles) }
+        return plugins.flatMap { $0.files(f) }
+    }
+
+    /// Галочка на плитке: все файлы формата у всех плагинов (nil — «Всего»).
+    func formatSelectionFiles(_ f: PluginFormat?) -> [String] { formatFiles(f, in: result?.plugins ?? []) }
+
+    /// «Выбрать все показанные»: то, что сейчас видно в списке (поиск, «Без VST3», «Недавние»);
+    /// при выбранном формате — только файлы этого формата.
+    var shownFiles: [String] { formatFiles(formatFilter, in: filtered.flatMap(\.1)) }
+
     func clearSelection() { selection = []; relatedOff = []; related = [:]; relatedFor = [] }
 
     var selectionTitle: String {

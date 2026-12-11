@@ -985,6 +985,17 @@ final class V2Tests: XCTestCase {
         XCTAssertFalse(h.events.dropFirst(n1).contains { $0.kind == .removed && $0.name == "OffVST" }, "диск отключён — VST3 не «пропал»")
     }
 
+    func testFormatFilesForSelectAll() {
+        let p = Plugin(vendor: "V", name: "Comp", formats: [.AU: ["/a/Comp.component"], .VST2: ["/b/Comp.vst"], .VST3: ["/c/Comp.vst3"]])
+        XCTAssertEqual(p.files(.VST2), ["/b/Comp.vst"], "«все VST2» — только VST2-файл, плагин в других форматах остаётся")
+        XCTAssertEqual(p.files(.AAX), [])
+        // Waves: формат — общая оболочка, а не файл плагина; по формату не выбираем ничего (ни оболочку, ни бандл)
+        let w = Plugin(vendor: "Waves", name: "SSLComp", viaShell: true, bundle: "/Applications/Waves/Plug-Ins V16/SSLComp.bundle",
+                       formats: [.AU: ["/Library/Audio/Plug-Ins/Components/WaveShell1-AU 16.7.component"]])
+        XCTAssertEqual(w.files(.AU), [])
+        XCTAssertFalse(w.ownFiles.contains { $0.contains("WaveShell") }, "оболочку WaveShell не выбрать никак")
+    }
+
     func testVersionKeys() {
         XCTAssertEqual(Cleanup.versionKey("Jup-8 V4").1, [4])
         XCTAssertEqual(Cleanup.versionKey("UAD Pultec EQP-1A Legacy").2, true)

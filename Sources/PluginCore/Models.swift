@@ -110,6 +110,14 @@ public struct Plugin: Hashable, Identifiable, Sendable {
 
     /// Формат есть и активен.
     public func isActive(_ f: PluginFormat) -> Bool { has(f) && !isDisabled(f) }
+
+    /// Собственные файлы плагина в формате `f` (для «выбрать все AU»). У Waves — пусто: их формат —
+    /// общая оболочка WaveShell, а сам плагин — один бандл на все форматы; по формату его не снять.
+    public func files(_ f: PluginFormat) -> [String] {
+        guard !viaShell else { return [] }
+        let own = Set(ownFiles)
+        return (formats[f] ?? []).filter(own.contains)
+    }
 }
 
 public struct VendorGroup: Hashable, Identifiable, Sendable {
