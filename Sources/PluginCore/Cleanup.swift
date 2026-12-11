@@ -32,19 +32,23 @@ public struct DAW: Hashable, Sendable {
         (["premiere pro", "premiere"], "Premiere Pro", [.AU, .VST3]),
         (["maschine"], "Maschine", [.AU, .VST2, .VST3]),
         (["komplete kontrol"], "Komplete Kontrol", [.AU, .VST2, .VST3]),
-        (["gig performer"], "Gig Performer", [.AU, .VST2, .VST3]),
+        (["gig performer", "gigperformer"], "Gig Performer", [.AU, .VST2, .VST3]),
         (["mpc"], "MPC", [.AU, .VST2, .VST3]),
         (["vienna ensemble"], "Vienna Ensemble Pro", [.AU, .VST2, .VST3]),
-        (["media composer"], "Media Composer", [.AAX]),
+        (["media composer", "avidmediacomposer", "mediacomposer"], "Media Composer", [.AAX]),
         (["rx"], "iZotope RX", [.AU, .VST3]),
         (["obs"], "OBS", [.VST2]),
         (["harrison", "samplitude", "sequoia", "acid"], "Другая DAW", [.AU, .VST2, .VST3]),
     ]
 
-    /// «adobe audition 2024» содержит «audition» как целые слова.
+    /// «adobe audition 2024» содержит «audition» как целые слова; «reaper64», «gigperformer5» — ключ с приклеенными цифрами.
     static func matches(_ name: String, _ key: String) -> Bool {
-        let n = " " + name.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).joined(separator: " ") + " "
-        return n.contains(" " + key + " ")
+        let words = name.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        let n = " " + words.joined(separator: " ") + " "
+        if n.contains(" " + key + " ") { return true }
+        // Однословный ключ + только цифры после него: REAPER64, GigPerformer5
+        guard !key.contains(" ") else { return false }
+        return words.contains { $0.hasPrefix(key) && $0.count > key.count && $0.dropFirst(key.count).allSatisfy(\.isNumber) }
     }
 
     /// Найти DAW в /Applications (и на уровень глубже, и в ~/Applications).

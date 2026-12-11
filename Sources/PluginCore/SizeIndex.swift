@@ -23,13 +23,14 @@ public final class SizeIndex: @unchecked Sendable {
         }
     }
 
-    /// Размер пути (из кэша, если дата изменения та же).
-    public func size(of path: String) -> Int64 {
+    /// Размер пути (из кэша, если дата изменения та же). `volatile` — содержимое меняется глубоко внутри без смены даты
+    /// самой папки (библиотеки: Logic Pro Library.bundle, .lunacomponent UA): тогда пересчёт не реже раза в 12 ч.
+    public func size(of path: String, volatile: Bool = false) -> Int64 {
         let attrs = try? FileManager.default.attributesOfItem(atPath: path)
         let mtime = (attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
         let bundleExt: Set<String> = ["component", "vst3", "vst", "aaxplugin", "clap", "bundle", "app", "lunacomponent"]
         let isDir = (attrs?[.type] as? FileAttributeType) == .typeDirectory
-            && !bundleExt.contains((path as NSString).pathExtension.lowercased())
+            && (volatile || !bundleExt.contains((path as NSString).pathExtension.lowercased()))
         let now = Date().timeIntervalSince1970
         lock.lock()
         if let e = entries[path], e.mtime == mtime, !isDir || now - (e.at ?? 0) < Self.folderTTL { lock.unlock(); return e.size }

@@ -92,9 +92,12 @@ struct UpdateBanner: View {
         case .failed(let m) where !updater.dismissed:
             banner(icon: "exclamationmark.triangle.fill", tint: Theme.danger) {
                 Text(m).font(.system(size: 12.5)).frame(maxWidth: .infinity, alignment: .leading)
-                if let r = updater.lastRelease {
+                if let r = updater.lastRelease, updater.failedOp == .install {
                     LinkButton(title: "Открыть страницу", icon: "safari") { updater.openPage(r) }
-                    if updater.installBlocker == nil { LinkButton(title: "Повторить", icon: "arrow.clockwise") { updater.install(r) } }
+                }
+                // Проверку можно повторить всегда; установку — если ей ничего не мешает (права, AppTranslocation)
+                if updater.failedOp == .check || (updater.lastRelease != nil && updater.installBlocker == nil) {
+                    LinkButton(title: "Повторить", icon: "arrow.clockwise") { updater.retry() }
                 }
                 LinkButton(title: "Закрыть", icon: "xmark") { updater.dismissed = true }
             }

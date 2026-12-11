@@ -47,6 +47,8 @@ public struct HistoryStore: Codable, Sendable {
         public var date: Date
         /// id плагина → «вендор\u{1}имя\u{1}версия»
         public var plugins: [String: String]
+        /// id плагина → путь к одному из его файлов (чтобы отличить «удалён» от «диск отключён»). Нет в старых файлах.
+        public var paths: [String: String]?
     }
 
     public var events: [HistoryEvent] = []
@@ -80,11 +82,15 @@ public struct HistoryStore: Codable, Sendable {
     /// (они уже записаны как .deleted и не дублируются как .removed).
     public mutating func record(_ r: ScanResult, deletedByApp: Set<String> = [], now: Date = Date()) {
         var cur: [String: String] = [:]
+        var curPaths: [String: String] = [:]
         var byID: [String: Plugin] = [:]
-        for p in r.plugins { cur[p.id] = p.vendor + "\u{1}" + p.name + "\u{1}" + p.version; byID[p.id] = p }
+        for p in r.plugins {
+            cur[p.id] = p.vendor + "\u{1}" + p.name + "\u{1}" + p.version; byID[p.id] = p
+            if let f = p.ownFiles.first { curPaths[p.id] = f }
+        }
         guard let prev = last else {
             events.append(HistoryEvent(date: now, kind: .firstScan, count: r.pluginCount))
-            last = Snapshot(date: now, plugins: cur)
+            last = Snapshot(date: now, plugins: cur, paths: curPaths)
             return
         }
         func parts(_ s: String) -> (String, String, String) {
@@ -101,8 +107,10 @@ public struct HistoryStore: Codable, Sendable {
         }
         for (id, v) in prev.plugins where cur[id] == nil && !deletedByApp.contains(id) {
             // Папка плагина на отключённом диске (симлинк «в никуда», /Volumes без диска) — не «пропал»: помним его дальше.
-            if let bundle = id.split(separator: "|", maxSplits: 2).dropFirst(2).first.map(String.init),
-               Self.isOffline(bundle) { cur[id] = v; continue }
+            let path = prev.paths?[id] ?? id.split(separator: "|", maxSplits: 2).dropFirst(2).first.map(String.init)
+            if let path, Self.isOffline(path) {
+                cur[id] = v; curPaths[id] = path; continue
+            }
             let (vend, name, ver) = parts(v)
             events.append(HistoryEvent(date: now, kind: .removed, vendor: vend, name: name, version: ver))
         }
@@ -113,7 +121,7 @@ public struct HistoryStore: Codable, Sendable {
                 events.append(HistoryEvent(date: now, kind: .updated, vendor: vend, name: name, version: nv, oldVersion: ov))
             }
         }
-        last = Snapshot(date: now, plugins: cur)
+        last = Snapshot(date: now, plugins: cur, paths: curPaths)
         if events.count > 5000 { events.removeFirst(events.count - 5000) }
     }
 

@@ -31,6 +31,16 @@ final class Updater: ObservableObject {
     var available: ReleaseInfo? { if case .available(let r) = state { return r }; return nil }
     /// Последний найденный релиз — чтобы и после ошибки показать «Открыть страницу» / «Повторить».
     @Published private(set) var lastRelease: ReleaseInfo?
+    /// Что именно не удалось — «Повторить» повторяет это (проверку или установку).
+    enum Op { case check, install }
+    @Published private(set) var failedOp: Op = .check
+
+    func retry() {
+        switch failedOp {
+        case .check: check(manual: true)
+        case .install: if let r = lastRelease { install(r) }
+        }
+    }
 
     /// Почему заменить себя нельзя (или nil — можно). Проверяем ДО скачивания.
     var installBlocker: String? {
@@ -55,6 +65,7 @@ final class Updater: ObservableObject {
                 req.setValue("PluginManager/\(currentVersion)", forHTTPHeaderField: "User-Agent")
                 let (data, resp) = try await URLSession.shared.data(for: req)
                 guard (resp as? HTTPURLResponse)?.statusCode == 200, let r = ReleaseInfo.parse(data) else {
+                    failedOp = .check
                     state = manual ? .failed("GitHub не ответил как ожидалось") : .idle
                     return
                 }
@@ -67,6 +78,7 @@ final class Updater: ObservableObject {
                     state = manual ? .upToDate : .idle
                 }
             } catch {
+                failedOp = .check
                 state = manual ? .failed("Нет связи с GitHub: \(error.localizedDescription)") : .idle
             }
         }
@@ -84,20 +96,22 @@ final class Updater: ObservableObject {
         guard let zipURL = r.zipURL, canSelfInstall else { openPage(r); return }
         switch state { case .downloading, .installing: return; default: break }
         lastRelease = r
+        failedOp = .install
         if AppState.busyDeleting { state = .failed("Сейчас идёт перенос в Корзину — обнови, когда он закончится"); dismissed = false; return }
         if let b = installBlocker { state = .failed("Не получилось обновиться: \(b)."); dismissed = false; return }
         state = .downloading(0)
         Task {
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("PluginManagerUpdate-\(UUID().uuidString)")
             do {
-                let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("PluginManagerUpdate-\(UUID().uuidString)")
                 try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
                 let zip = tmp.appendingPathComponent("PluginManager.zip")
                 try await download(zipURL, to: zip)
                 state = .installing
                 let newApp = try await unpack(zip, in: tmp)
-                try await replaceAndRelaunch(with: newApp)
-                try? FileManager.default.removeItem(at: tmp)
+                try await replaceAndRelaunch(with: newApp, tmp: tmp)   // дальше приложение завершится; tmp уберёт помощник
             } catch {
+                try? FileManager.default.removeItem(at: tmp)
+                try? FileManager.default.removeItem(atPath: Bundle.main.bundlePath + ".new")
                 dismissed = false
                 state = .failed("Не получилось обновиться: \(error.localizedDescription)")
             }
@@ -140,7 +154,7 @@ final class Updater: ObservableObject {
 
     /// Новая версия копируется рядом со старой (тот же диск — замена двумя переименованиями), затем скрипт-помощник
     /// ждёт выхода приложения, меняет бандлы местами и открывает новую версию. Если замена не удалась — возвращает старую.
-    private func replaceAndRelaunch(with newApp: URL) async throws {
+    private func replaceAndRelaunch(with newApp: URL, tmp: URL) async throws {
         let current = Bundle.main.bundlePath
         let staged = current + ".new", backup = current + ".old"
         try? FileManager.default.removeItem(atPath: staged)
@@ -162,6 +176,7 @@ final class Updater: ObservableObject {
         else
           /bin/rm -rf \(q(staged))
         fi
+        /bin/rm -rf \(q(tmp.path))
         /usr/bin/open \(q(current))
         """
         let p = Process()

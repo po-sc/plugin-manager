@@ -976,6 +976,13 @@ final class V2Tests: XCTestCase {
         h.record(ScanResult(vendors: [VendorGroup(vendor: "V", plugins: [a2, c])]))
         XCTAssertEqual(h.events.count, n0, "диск отключён — событий нет")
         XCTAssertNotNil(h.last?.plugins[off.id], "и плагин помним")
+        // То же для обычного плагина (не Waves): путь берётся из снимка, а не из id
+        let vst = Plugin(vendor: "V", name: "OffVST", version: "1", formats: [.VST3: [link + "/OffVST.vst3"]])
+        h.record(ScanResult(vendors: [VendorGroup(vendor: "V", plugins: [a2, c, vst])]))
+        XCTAssertEqual(h.last?.paths?[vst.id], link + "/OffVST.vst3")
+        let n1 = h.events.count
+        h.record(ScanResult(vendors: [VendorGroup(vendor: "V", plugins: [a2, c])]))
+        XCTAssertFalse(h.events.dropFirst(n1).contains { $0.kind == .removed && $0.name == "OffVST" }, "диск отключён — VST3 не «пропал»")
     }
 
     func testVersionKeys() {
@@ -1016,6 +1023,9 @@ final class V2Tests: XCTestCase {
         XCTAssertTrue(DAW.matches("adobe audition 2024", "audition"))
         XCTAssertFalse(DAW.matches("lunar", "luna"))
         XCTAssertTrue(DAW.matches("logic pro x", "logic pro"))
+        XCTAssertTrue(DAW.matches("reaper64", "reaper"))
+        XCTAssertTrue(DAW.matches("gigperformer5", "gigperformer"))
+        XCTAssertFalse(DAW.matches("reaperx", "reaper"))
     }
 
     func testHTMLReportEscapes() {

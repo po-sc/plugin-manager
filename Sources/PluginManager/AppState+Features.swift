@@ -63,7 +63,7 @@ extension AppState {
             setLibraries(libs)
             let sizes = await Task.detached(priority: .background) { () -> [String: Int64] in
                 var out: [String: Int64] = [:]
-                for l in libs where l.status == .installed { out[l.path] = idx.size(of: l.path) }
+                for l in libs where l.status == .installed { out[l.path] = idx.size(of: l.path, volatile: true) }
                 idx.save()
                 return out
             }.value
@@ -107,7 +107,8 @@ extension AppState {
     /// Вернуть из Корзины на прежние места (системные — с паролем администратора). Возвращается всё, что ещё в Корзине
     /// и чьё место свободно; остальное пропускается.
     func restore(_ e: HistoryEvent) {
-        guard e.canRestore, !deleting else { return }
+        // Во время сканирования не возвращаем: иначе снимок истории окажется новее события «Возвращён»
+        guard e.canRestore, !deleting, !scanning else { return }
         let items = e.restorableItems
         setDeleting(true)
         Task {
@@ -263,6 +264,7 @@ extension AppState {
                 NSWorkspace.shared.open(url)
             } catch { done = DoneMessage(text: "Не получилось сохранить отчёт", isError: true, detail: error.localizedDescription) }
         } else {
+            done = DoneMessage(text: "Собираю PDF…", isError: false)
             PDFMaker.shared.make(html: html, to: url) { [weak self] ok in
                 self?.done = ok ? DoneMessage(text: "PDF сохранён: \(url.lastPathComponent)", isError: false)
                                 : DoneMessage(text: "Не получилось сделать PDF", isError: true)
@@ -322,12 +324,13 @@ final class PDFMaker: NSObject, WKNavigationDelegate {
     }
 
     private func render(_ w: WKWebView) async {
-        guard target != nil else { return }
+        guard web === w else { return }   // этот рендер уже не актуален (таймаут, новый экспорт)
         // Растягиваем окно просмотра на весь документ и даём WebKit перерисоваться, потом меряем.
         // (requestAnimationFrame в WKWebView без окна не срабатывает — поэтому пауза.)
-        guard let h0 = try? await w.evaluateJavaScript("document.documentElement.scrollHeight") as? NSNumber else { finish(false); return }
+        guard let h0 = try? await w.evaluateJavaScript("document.documentElement.scrollHeight") as? NSNumber else { fail(w); return }
         w.frame.size.height = CGFloat(h0.doubleValue)
         try? await Task.sleep(nanoseconds: 150_000_000)
+        guard web === w else { return }
         let js = """
         (() => { const b = []; document.querySelectorAll('tr,.vh,.vendor,h1,h2,.sub,.tiles,.foot').forEach(e => {
           const r = e.getBoundingClientRect(); b.push(r.top + scrollY, r.bottom + scrollY) });
@@ -335,7 +338,7 @@ final class PDFMaker: NSObject, WKNavigationDelegate {
         """
         guard let s = try? await w.evaluateJavaScript(js) as? String, let d = s.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-              let height = (obj["h"] as? NSNumber).map({ CGFloat($0.doubleValue) }), height > 0 else { finish(false); return }
+              let height = (obj["h"] as? NSNumber).map({ CGFloat($0.doubleValue) }), height > 0 else { fail(w); return }
         if abs(w.frame.height - height) > 0.5 { w.frame.size.height = height }
         let slices = Self.slices(height: height, breaks: ((obj["b"] as? [NSNumber]) ?? []).map { CGFloat($0.doubleValue) })
         dbg("height \(height), \(slices.count) pages")
@@ -346,12 +349,16 @@ final class PDFMaker: NSObject, WKNavigationDelegate {
             let data: Data? = await withCheckedContinuation { cont in
                 w.createPDF(configuration: cfg) { result in cont.resume(returning: try? result.get()) }
             }
-            guard let data, target != nil else { finish(false); return }
+            guard web === w else { return }
+            guard let data else { fail(w); return }
             pages.append(data)
         }
-        guard let url = target else { return }
+        guard web === w, let url = target else { return }
         finish(Self.compose(pages, to: url))
     }
+
+    /// Ошибка — только если этот рендер ещё актуален (не закрыть чужой экспорт).
+    private func fail(_ w: WKWebView) { if web === w { finish(false) } }
 
     /// Куски документа (в CSS px) высотой не больше листа; разрез — по ближайшей границе блока в нижней половине листа.
     nonisolated static func slices(height: CGFloat, breaks: [CGFloat]) -> [Range<CGFloat>] {

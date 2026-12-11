@@ -121,7 +121,8 @@ struct HistoryRow: View {
             if event.kind == .deleted && !event.restored {
                 if event.canRestore {
                     ToolButton(title: "Вернуть", icon: "arrow.uturn.backward") { app.restore(event) }
-                        .help("Вернуть из Корзины на прежние места")
+                        .disabled(app.scanning || app.deleting)
+                        .help(app.scanning ? "Дождись окончания сканирования" : "Вернуть из Корзины на прежние места")
                 } else {
                     Text(event.items.contains { $0.trashed == nil } && event.items.allSatisfy { $0.trashed == nil }
                          ? "место в Корзине неизвестно" : "уже не в Корзине или место занято")
