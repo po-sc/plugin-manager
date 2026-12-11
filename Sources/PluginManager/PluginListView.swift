@@ -134,15 +134,7 @@ struct PluginRow: View {
                 }
             }
             .frame(width: 15).padding(.trailing, 14)
-            HStack(spacing: 6) {
-                Text(plugin.name).fontWeight(.semibold).foregroundStyle(Theme.fg).lineLimit(1)
-                if !plugin.version.isEmpty {
-                    Text(plugin.version).font(Theme.monoSmall).foregroundStyle(Theme.muted).lineLimit(1)
-                }
-                if plugin.viaShell && plugin.isDisabled(.AAX) {
-                    Text("AAX-оболочка отключена").font(.system(size: 11)).foregroundStyle(Theme.warn).padding(.leading, 2)
-                }
-            }
+            PluginNameCell(plugin: plugin, hover: hover)
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(plugin.installedAt.map { Self.date.string(from: $0) } ?? "")
                 .font(.system(size: 11.5)).monospacedDigit().foregroundStyle(Theme.muted).frame(width: 84, alignment: .trailing)
@@ -179,6 +171,18 @@ struct FilesRow: View {
     var plugin: Plugin
     var last: Bool
 
+    func tag(_ path: String, shared: Bool) -> String? {
+        if shared { return "общая WaveShell" }
+        if PathRules.isUnused(path) { return "отключён" }
+        var parts: [String] = []
+        if let g = app.duplicateGroup(of: path) {
+            let v = app.result?.info[path]?.version ?? ""
+            parts.append((g.keep == path ? "дубликат · оставить" : "лишняя копия") + (v.isEmpty ? "" : " · \(v)"))
+        }
+        if let r = app.auResults[path], r.isProblem { parts.append(r.title) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             if plugin.viaShell, let b = plugin.bundle {
@@ -187,10 +191,10 @@ struct FilesRow: View {
             ForEach(PluginFormat.allCases.filter(plugin.has), id: \.self) { f in
                 ForEach(plugin.formats[f] ?? [], id: \.self) { path in
                     let shared = plugin.viaShell && PathRules.isWaveShell(path)
-                    FileLine(format: f, path: path, deletable: !shared,
-                             tag: shared ? "общая WaveShell" : (PathRules.isUnused(path) ? "отключён" : nil))
+                    FileLine(format: f, path: path, deletable: !shared, tag: tag(path, shared: shared))
                 }
             }
+            NoteField(plugin: plugin).padding(.top, 4)
         }
         .padding(.leading, 36).padding(.trailing, 14).padding(.top, 8).padding(.bottom, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -249,7 +253,9 @@ struct Footnote: View {
             VStack(alignment: .leading, spacing: 6) {
                 legend(Circle().fill(Theme.color(.AU)).frame(width: 10, height: 10), "формат есть")
                 legend(Circle().strokeBorder(Theme.color(.AU), lineWidth: 2).frame(width: 10, height: 10),
-                       "формат есть, но отключён: лежит в «Plug-Ins (Unused)», Pro Tools его не загружает")
+                       "формат есть, но отключён: лежит в «Plug-Ins (Unused)», DAW его не загружают. Отключить и включить — кнопками внизу, когда что-то выбрано")
+                legend(Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(Theme.accent),
+                       "избранное — звёздочка появляется при наведении на строку; заметка — в раскрытой строке")
                 legend(Text("–").foregroundStyle(Theme.line), "формата нет")
                 Text("Waves: сами плагины лежат в /Applications/Waves/Plug-Ins V…, а DAW видит их через общую WaveShell той же версии. Удаляется только бандл плагина, WaveShell не трогается.")
                 Text("Моно и сайдчейн-варианты (Mono, SC, (m)) объединены с основным плагином — их файлы видны, если раскрыть строку.")
@@ -267,5 +273,92 @@ struct Footnote: View {
 
     private func legend<V: View>(_ v: V, _ t: String) -> some View {
         HStack(spacing: 8) { v.frame(width: 14); Text(t) }
+    }
+}
+
+/// Звёздочка «избранное»: у отмеченных видна всегда, у остальных — при наведении на строку.
+struct StarButton: View {
+    @EnvironmentObject var app: AppState
+    var plugin: Plugin
+    var rowHover: Bool
+    var body: some View {
+        let on = app.notes.isFavorite(plugin)
+        Button { app.toggleFavorite(plugin) } label: {
+            Image(systemName: on ? "star.fill" : "star")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(on ? Theme.accent : Theme.muted)
+                .opacity(on || rowHover ? 1 : 0)
+                .frame(width: 14, height: 16)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(on ? "Убрать из избранного" : "В избранное")
+        .accessibilityLabel(on ? "Убрать из избранного" : "В избранное")
+    }
+}
+
+/// Заметка к плагину (в раскрытой строке). Сохраняется по Return и при уходе из поля.
+struct NoteField: View {
+    @EnvironmentObject var app: AppState
+    var plugin: Plugin
+    @State private var text = ""
+    /// Сохраняем, только если здесь что-то правили: иначе «старый» текст другой строки затёр бы свежую заметку.
+    @State private var dirty = false
+    @FocusState private var focused: Bool
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "note.text").font(.system(size: 11)).foregroundStyle(Theme.muted).frame(width: 15)
+            TextField("Заметка: «купил», «демо до 1 марта», «не нравится»…", text: $text)
+                .textFieldStyle(.plain).font(.system(size: 12))
+                .focused($focused)
+                .onChange(of: text) { _ in dirty = true }
+                .onSubmit { commit() }
+                .onChange(of: focused) { f in if !f { commit() } }
+        }
+        .padding(.horizontal, 8).frame(height: 24)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Theme.panel))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(focused ? Theme.accent : Theme.line))
+        .onAppear { text = app.notes.note(plugin); DispatchQueue.main.async { dirty = false } }
+        .onDisappear { commit() }
+        .onChange(of: app.notes.note(plugin)) { n in if !focused { text = n; DispatchQueue.main.async { dirty = false } } }
+    }
+
+    private func commit() {
+        guard dirty else { return }
+        dirty = false
+        app.setNote(plugin, text)
+    }
+}
+
+struct PluginNameCell: View {
+    @EnvironmentObject var app: AppState
+    var plugin: Plugin
+    var hover: Bool
+    var body: some View {
+    HStack(spacing: 6) {
+        StarButton(plugin: plugin, rowHover: hover)
+        Text(plugin.name).fontWeight(.semibold).foregroundStyle(Theme.fg).lineLimit(1)
+        if !plugin.version.isEmpty {
+            Text(plugin.version).font(Theme.monoSmall).foregroundStyle(Theme.muted).lineLimit(1)
+        }
+        if plugin.viaShell && plugin.isDisabled(.AAX) {
+            Text("AAX-оболочка отключена").font(.system(size: 11)).foregroundStyle(Theme.warn).padding(.leading, 2)
+        }
+        if app.duplicateIDs.contains(plugin.id) {
+            Badge(text: "дубликат", tint: Theme.warn).help("Одна и та же копия лежит в нескольких папках — раскрой строку")
+        }
+        if let (f, au) = app.auProblem(plugin) {
+            Badge(text: f.rawValue + ": " + au.title, tint: au.status == .intelOnly ? Theme.muted : Theme.danger)
+                .help(au.explanation + (au.message.isEmpty ? "" : "\n" + au.message))
+        }
+        if app.hasDisabled(plugin) && !(plugin.viaShell) {
+            Badge(text: "отключён", tint: Theme.muted).help("Часть файлов лежит в «Plug-Ins (Unused)» — DAW их не видит")
+        }
+        let note = app.notes.note(plugin)
+        if !note.isEmpty {
+            Text(note).font(.system(size: 11.5)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail)
+                .help(note)
+        }
+    }
     }
 }

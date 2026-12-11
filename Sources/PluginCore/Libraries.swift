@@ -69,7 +69,13 @@ public struct LibraryScanner: Sendable {
         "nicnt": ("Kontakt", "Native Instruments"), "ufs": ("UVI", "UVI"), "vstsound": ("Steinberg VST Sound", "Steinberg"),
         "adpak": ("Addictive Drums", "XLN Audio"), "akpak": ("Addictive Keys", "XLN Audio"), "ewi": ("Opus / Play", "EastWest"),
         "obw": ("Toontrack", "Toontrack"), "ptq": ("Pianoteq", "Modartt"), "big": ("AIR", "AIR Music Technology"),
+        // 2.0.2: VSL Synchron (тома .vsynvolume), Reason ReFill (.rfl), Decent Sampler (.dspreset в папке / .dsbundle)
+        "vsynvolume": ("VSL Synchron", "Vienna Symphonic Library"), "rfl": ("Reason ReFill", "Reason Studios"),
+        "dspreset": ("Decent Sampler", "Decent Samples"), "dsbundle": ("Decent Sampler", "Decent Samples"),
     ]
+
+    /// Маркер, у которого библиотека — вся папка, где он лежит (а не сам файл).
+    static let folderMarkers: Set<String> = ["Kontakt", "Toontrack", "VSL Synchron"]
 
     /// Какими плагинами/программами открывается контент семейства (для подсказки «хозяин установлен?»).
     /// Если уверенного соответствия нет — подсказку не показываем (hostInstalled = nil).
@@ -81,6 +87,8 @@ public struct LibraryScanner: Sendable {
         "Opus / Play": "Opus / Play",
         "Toontrack": "EZdrummer / Superior Drummer / EZkeys / EZbass / EZmix",
         "Pianoteq": "Pianoteq",
+        "VSL Synchron": "Synchron Player / Vienna", "Reason ReFill": "Reason", "Decent Sampler": "Decent Sampler",
+        "Spitfire Audio": "Spitfire / LABS / BBC Symphony Orchestra / Originals", "Orchestral Tools": "SINE",
         "AIR": "Xpand / Hybrid / Velvet / Vacuum / Strike / Structure / Loom / Mini Grand / DB-33 / Boom / Transfuser / AIR",
         "AIR Music Technology": "Xpand / Hybrid / Velvet / Vacuum / Strike / Structure / Loom / Mini Grand / DB-33 / Boom / Transfuser / AIR",
     ]
@@ -119,6 +127,8 @@ public struct LibraryScanner: Sendable {
         for l in plistContent() { add(l) }
         for l in waves() { add(l) }
         for l in universalAudio() { add(l) }
+        for l in toontrack() { add(l) }
+        for l in settingsFiles() { add(l) }
         for l in markerFolders() { add(l) }
         return out.values.sorted { ($0.vendor.lowercased(), $0.name.lowercased()) < ($1.vendor.lowercased(), $1.name.lowercased()) }
     }
@@ -148,6 +158,76 @@ public struct LibraryScanner: Sendable {
                                 path: path, volume: vol, source: .registration,
                                 host: "Kontakt", alsoHosts: Self.familyHosts["Kontakt"]))
             }
+        }
+        // Native Access 2: /Users/Shared/Native Instruments/installed_products/<Продукт>.json (ContentDir, если есть)
+        let reg = system + "/Users/Shared/Native Instruments/installed_products"
+        for x in list(reg) where x.hasSuffix(".json") {
+            guard let d = FileManager.default.contents(atPath: reg + "/" + x),
+                  let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+                  let cd = j["ContentDir"] as? String, cd.hasPrefix("/") else { continue }
+            let path = system + (cd.hasSuffix("/") && cd.count > 1 ? String(cd.dropLast()) : cd)
+            let low = path.lowercased()
+            if low.contains("/plug-ins/") || low.hasSuffix(".vst3") || low.hasSuffix(".component") || low == "/applications" { continue }
+            out.append(make(name: (x as NSString).deletingPathExtension, vendor: "Native Instruments", family: "Kontakt / NI",
+                            path: path, source: .registration, host: "Kontakt", alsoHosts: Self.familyHosts["Kontakt"]))
+        }
+        return out
+    }
+
+    /// Toontrack: стандартные папки EZdrummer / Superior Drummer / EZkeys / EZbass.
+    func toontrack() -> [ContentLibrary] {
+        ["EZDrummer", "Superior Drummer", "EZkeys", "EZbass"].compactMap { n in
+            let p = system + "/Library/Application Support/" + n
+            guard isDir(p) else { return nil }
+            return make(name: n, vendor: "Toontrack", family: "Toontrack", path: p, source: .defaultFolder, host: n,
+                        alsoHosts: Self.familyHosts["Toontrack"])
+        }
+    }
+
+    /// Пути к библиотекам из файлов настроек менеджеров: Spitfire (Spitfire.properties), Orchestral Tools SINE (Library.json),
+    /// Splice INSTRUMENT (INSTRUMENT.locations). Формат у всех разный — берём абсолютные пути к существующим папкам.
+    func settingsFiles() -> [ContentLibrary] {
+        let files: [(String, String, String, String)] = [
+            (home + "/Music/Spitfire Audio/Settings/Spitfire.properties", "Spitfire Audio", "Spitfire Audio", "Spitfire"),
+            (home + "/Library/Application Support/Orchestral Tools/SINE Player/Library.json", "Orchestral Tools", "Orchestral Tools", "SINE"),
+            (home + "/Library/Application Support/com.splice.INSTRUMENT/INSTRUMENT.locations", "Splice", "Splice INSTRUMENT", "INSTRUMENT"),
+        ]
+        var out: [ContentLibrary] = []
+        for (file, vendor, family, host) in files {
+            guard let t = try? String(contentsOfFile: file, encoding: .utf8) else { continue }
+            // Только папки-библиотеки: не приложения, не папки, в которых лежит сам файл настроек, и не «корни» над другими путями
+            let all = Self.absolutePaths(in: t).filter { p in
+                let full = system + p
+                return isDir(full) && !p.lowercased().hasSuffix(".app") && !p.lowercased().contains(".app/")
+                    && !file.hasPrefix(full + "/") && Self.isSafeToTrash(full, userFolders: userFolders, home: home)
+            }
+            for p in all where !all.contains(where: { $0 != p && $0.hasPrefix(p + "/") }) {
+                out.append(make(name: (p as NSString).lastPathComponent, vendor: vendor, family: family, path: system + p,
+                                source: .registration, host: host, alsoHosts: Self.familyHosts[family]))
+            }
+        }
+        return out
+    }
+
+    /// Абсолютные пути из текста настроек: в кавычках (JSON) или после «=» / с начала строки (properties).
+    static func absolutePaths(in raw: String) -> [String] {
+        let text = raw.replacingOccurrences(of: "\\/", with: "/")   // JSON: «\/Users\/…»
+        var out: [String] = []
+        func add(_ raw: String) {
+            var p = raw.replacingOccurrences(of: "\\/", with: "/").replacingOccurrences(of: "\\ ", with: " ")
+                .replacingOccurrences(of: "\\:", with: ":").trimmingCharacters(in: .whitespaces)
+            while p.count > 1 && p.hasSuffix("/") { p.removeLast() }
+            if p.hasPrefix("/"), p.count > 1, !out.contains(p) { out.append(p) }
+        }
+        let quoted = try! NSRegularExpression(pattern: #""(/[^"\n]+)""#)
+        let ns = text as NSString
+        for m in quoted.matches(in: text, range: NSRange(location: 0, length: ns.length)) { add(ns.substring(with: m.range(at: 1))) }
+        for line in text.split(whereSeparator: \.isNewline) {
+            let l = String(line).trimmingCharacters(in: .whitespaces)
+            if l.hasPrefix("#") || l.hasPrefix("{") || l.contains("\"") { continue }
+            if let eq = l.firstIndex(of: "="), l[l.index(after: eq)...].trimmingCharacters(in: .whitespaces).hasPrefix("/") {
+                add(String(l[l.index(after: eq)...]))
+            } else if l.hasPrefix("/") { add(l) }
         }
         return out
     }
@@ -277,24 +357,48 @@ public struct LibraryScanner: Sendable {
         var roots: [(String, Int)] = [(system + "/Users/Shared", 1), (system + "/Library/Application Support/UVISoundBanks", 1),
                                       (system + "/Library/Application Support/Steinberg/Content", 2),
                                       (system + "/Library/Application Support/XLN Audio", 3),
-                                      (system + "/Library/Application Support/Toontrack", 3)]
+                                      (system + "/Library/Application Support/Toontrack", 3),
+                                      (home + "/Spitfire", 2), (home + "/Music/Reason Studios/ReFills", 1),
+                                      (home + "/Library/Application Support/Modartt", 3), (system + "/Library/Application Support/Modartt", 3)]
         roots += userFolders.map { ($0, 4) }
         for (root, depth) in roots {
             walk(root, depth: depth) { dir in
                 let names = list(dir)
                 for n in names {
                     guard let m = Self.markers[((n as NSString).pathExtension).lowercased()] else { continue }
-                    let isFolderLib = m.0 == "Kontakt" || m.0 == "Toontrack"
+                    // .dspreset — библиотека вся папка; .dsbundle — сама папка-бандл
+                    let ext = (n as NSString).pathExtension.lowercased()
+                    // .dspreset — библиотекой считается папка, только если рядом есть папка с сэмплами
+                    if ext == "dspreset" && !names.contains(where: { ["samples", "sounds", "audio"].contains($0.lowercased()) }) { continue }
+                    let isFolderLib = Self.folderMarkers.contains(m.0) || ext == "dspreset"
                     let p = isFolderLib ? dir : dir + "/" + n
                     let name = isFolderLib ? (dir as NSString).lastPathComponent : (n as NSString).deletingPathExtension
                     out.append(make(name: name, vendor: m.1, family: m.0, path: p, source: .markerScan,
                                     host: Self.familyHosts[m.0]?.components(separatedBy: " / ").first, alsoHosts: Self.familyHosts[m.0]))
                     if isFolderLib { return false }  // библиотека найдена — внутрь не идём
                 }
+                // Без маркера: «открытая» библиотека Kontakt (Instruments/*.nki рядом с Samples) и библиотека Spitfire
+                // (Patches & Presets + Samples)
+                if let (fam, vendor) = Self.layoutLibrary(dir, names: names, list: list) {
+                    out.append(make(name: (dir as NSString).lastPathComponent, vendor: vendor, family: fam, path: dir, source: .markerScan,
+                                    host: Self.familyHosts[fam]?.components(separatedBy: " / ").first, alsoHosts: Self.familyHosts[fam]))
+                    return false
+                }
                 return true
             }
         }
         return out
+    }
+
+    /// Библиотека по устройству папки, когда маркера нет.
+    static func layoutLibrary(_ dir: String, names: [String], list: (String) -> [String]) -> (String, String)? {
+        let set = Set(names)
+        if set.contains("Samples") && set.contains("Instruments")
+            && list(dir + "/Instruments").contains(where: { $0.lowercased().hasSuffix(".nki") }) {
+            return ("Kontakt", "Native Instruments")
+        }
+        if set.contains("Samples") && set.contains("Patches & Presets") { return ("Spitfire Audio", "Spitfire Audio") }
+        return nil
     }
 
     // MARK: Помощники

@@ -62,6 +62,20 @@ final class AppState: ObservableObject {
     @Published var mode: Mode = .plugins
     @Published var sortMode: SortMode = .name { didSet { save() } }
     @Published var recentOnly = false
+    // 2.0.2: избранное и заметки, дубликаты, отключённые, проверка AU
+    @Published var favoritesOnly = false
+    @Published var duplicatesOnly = false
+    @Published var disabledOnly = false
+    @Published private(set) var notes = NotesStore.load()
+    @Published private(set) var duplicates: [DuplicateGroup] = []
+    @Published private(set) var auResults: [String: AUCheck.Result] = [:]
+    @Published var auProgress: (done: Int, total: Int)?
+    @Published var showAUCheck = false
+    var auStore = AUCheckStore.load()
+    let auCancel = CancelFlag()
+    func setNotes(_ n: NotesStore) { notes = n; n.save() }
+    func setDuplicates(_ d: [DuplicateGroup]) { duplicates = d }
+    func setAUResults(_ r: [String: AUCheck.Result]) { auResults = r }
     @Published private(set) var pluginSizes: [String: Int64] = [:]
     @Published private(set) var sizesLoading = false
     @Published private(set) var history = HistoryStore.load()
@@ -185,9 +199,24 @@ final class AppState: ObservableObject {
     var vendors: [VendorGroup] { result?.vendors ?? [] }
     var totalPlugins: Int { result?.pluginCount ?? 0 }
     func count(_ f: PluginFormat) -> Int { formatCounts[f] ?? 0 }
-    var hasFilters: Bool { formatFilter != nil || missingVST3 || recentOnly || !query.trimmingCharacters(in: .whitespaces).isEmpty }
+    var hasFilters: Bool {
+        formatFilter != nil || missingVST3 || recentOnly || favoritesOnly || duplicatesOnly || disabledOnly
+            || !query.trimmingCharacters(in: .whitespaces).isEmpty
+    }
 
-    func resetFilters() { formatFilter = nil; missingVST3 = false; recentOnly = false; query = "" }
+    func resetFilters() {
+        formatFilter = nil; missingVST3 = false; recentOnly = false; query = ""
+        favoritesOnly = false; duplicatesOnly = false; disabledOnly = false
+    }
+
+    /// id плагинов с дубликатами.
+    var duplicateIDs: Set<String> { Set(duplicates.map(\.pluginID)) }
+    /// Путь → группа дубликатов, в которую он входит.
+    func duplicateGroup(of path: String) -> DuplicateGroup? { duplicates.first { $0.paths.contains(path) } }
+    /// Есть ли у плагина отключённые файлы (AAX в «Plug-Ins (Unused)» или отключённые приложением).
+    func hasDisabled(_ p: Plugin) -> Bool { !p.viaShell && p.ownFiles.contains(where: PathRules.isUnused) }
+    var disabledCount: Int { (result?.plugins ?? []).filter(hasDisabled).count }
+    var favoritesCount: Int { (result?.plugins ?? []).filter(notes.isFavorite).count }
 
     /// Вендоры после фильтров: (вендор, видимые плагины, совпал ли вендор с поиском).
     /// Поиск по словам: «fabfilter pro-q» находит FabFilter → Pro-Q 4.
@@ -197,12 +226,16 @@ final class AppState: ObservableObject {
             let vl = v.vendor.lowercased()
             let vm = !words.isEmpty && words.allSatisfy { vl.contains($0) }
             let recent = Date().addingTimeInterval(-30 * 86400)
+            let dupIDs = duplicatesOnly ? duplicateIDs : []
             let ps = sortPlugins(v.plugins.filter { p in
-                let hay = vl + " " + p.name.lowercased()
+                let hay = vl + " " + p.name.lowercased() + " " + notes.note(p).lowercased()
                 return (words.isEmpty || vm || words.allSatisfy { hay.contains($0) })
                     && (formatFilter.map { p.has($0) } ?? true)
                     && (!missingVST3 || !p.has(.VST3))
                     && (!recentOnly || (p.installedAt ?? .distantPast) > recent)
+                    && (!favoritesOnly || notes.isFavorite(p))
+                    && (!duplicatesOnly || dupIDs.contains(p.id))
+                    && (!disabledOnly || hasDisabled(p))
             })
             return ps.isEmpty ? nil : (v, ps, vm)
         }
@@ -543,4 +576,12 @@ final class AppState: ObservableObject {
             done = DoneMessage(text: "Не получилось сохранить CSV: \(error.localizedDescription)", isError: true)
         }
     }
+}
+
+/// Флаг отмены, который можно читать из фоновых потоков.
+final class CancelFlag: @unchecked Sendable {
+    private var v = false
+    private let lock = NSLock()
+    var isSet: Bool { lock.lock(); defer { lock.unlock() }; return v }
+    func set(_ x: Bool) { lock.lock(); v = x; lock.unlock() }
 }

@@ -26,6 +26,33 @@ if args.contains("--cleanup") {
     }
     exit(0)
 }
+if args.contains("--duplicates") {
+    let r = Scanner.scan()
+    let d = Duplicates.find(r)
+    print("Дубликатов: \(d.count)")
+    for g in d {
+        print("\(g.vendor) · \(g.name) [\(g.format.rawValue)]")
+        print("  оставить: \(g.keep)  \(r.info[g.keep]?.version ?? "")")
+        for x in g.extras { print("  лишняя:   \(x)  \(r.info[x]?.version ?? "")") }
+    }
+    exit(0)
+}
+if args.contains("--aucheck") || args.contains("--check") {
+    // Проверка плагинов: --check — все форматы, --aucheck — только AU; число после флага — первые N
+    let r = Scanner.scan()
+    let onlyAU = args.contains("--aucheck")
+    var items = PluginChecks.items(r).filter { !onlyAU || $0.format == .AU }
+    if let i = args.firstIndex(of: onlyAU ? "--aucheck" : "--check"), i + 1 < args.count, let n = Int(args[i + 1]) { items = Array(items.prefix(n)) }
+    final class Bad: @unchecked Sendable { var n = 0; let lock = NSLock() }
+    let bad = Bad()
+    AUCheckRunner.checkAll(items) { path, res, done, total in
+        bad.lock.lock(); defer { bad.lock.unlock() }
+        if res.isProblem { bad.n += 1; print("✗ [\(res.status.rawValue)] \(path)  \(res.message)") }
+        if done % 25 == 0 || done == total { print("… \(done)/\(total)") }
+    }
+    print("Проблемных: \(bad.n) из \(items.count)")
+    exit(0)
+}
 if args.contains("--related-all") {
     let r = Scanner.scan()
     let found = RelatedFinder(allPlugins: r.plugins, receipts: ReceiptIndex.load()).find(for: r.plugins)
@@ -71,6 +98,15 @@ if let i = args.firstIndex(of: "--pdf"), i + 1 < args.count {
     }
     NSApplication.shared.run()
 }
+if let i = args.firstIndex(of: "--migration"), i + 1 < args.count {
+    // Список для переезда в HTML (без окна)
+    let r = Scanner.scan()
+    let libs = LibraryScanner(plugins: r.plugins).scan()
+    let html = MigrationReport.html(r, notes: NotesStore.load(), libraries: libs, daws: DAW.installed())
+    try? html.write(toFile: args[i + 1], atomically: true, encoding: .utf8)
+    print("Список для переезда: \(args[i + 1])")
+    exit(0)
+}
 if args.contains("--json") {
     let e = JSONEncoder()
     e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -103,6 +139,9 @@ struct PluginManagerApp: App {
                 Divider()
                 Button("Найти") { app.focusSearchTick += 1 }
                     .keyboardShortcut("f", modifiers: .command)
+                Button("Выбрать все показанные") { app.toggle(app.shownFiles) }
+                    .keyboardShortcut("a", modifiers: [.command, .option])
+                    .disabled(app.mode != .plugins || app.shownFiles.isEmpty || app.deleting)
                 Button("Снять выбор") { app.clearSelection() }
                     .keyboardShortcut("d", modifiers: [.command, .shift])
                     .disabled(app.selection.isEmpty || app.deleting)
@@ -118,12 +157,20 @@ struct PluginManagerApp: App {
                     .keyboardShortcut("y", modifiers: .command)
                 Button("Остатки удалённых плагинов…") { app.openLeftovers() }
                     .disabled(app.leftovers.isEmpty || app.deleting)
+                Button("Проверка плагинов…") { app.showAUCheck = true }
+                    .disabled(app.result == nil)
+                Divider()
+                Button("Отключить выбранные") { app.setPluginsEnabled(false) }
+                    .disabled(app.selectionToDisable.isEmpty || app.deleting)
+                Button("Включить выбранные") { app.setPluginsEnabled(true) }
+                    .disabled(app.selectionToEnable.isEmpty || app.deleting)
                 Divider()
                 Button("Плагины") { app.mode = .plugins }.keyboardShortcut("1", modifiers: .command)
                 Button("Библиотеки") { app.mode = .libraries }.keyboardShortcut("2", modifiers: .command)
                 Divider()
                 Button("Отчёт PDF…") { app.export(.pdf) }.disabled(!app.canExport)
                 Button("Отчёт HTML…") { app.export(.html) }.disabled(!app.canExport)
+                Button("Список для переезда (PDF)…") { app.exportMigration(pdf: true) }.disabled(!app.canExport)
             }
             CommandGroup(replacing: .help) {
                 Button("Plugin Manager на GitHub") { NSWorkspace.shared.open(URL(string: "https://github.com/\(ReleaseInfo.repo)")!) }

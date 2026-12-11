@@ -75,7 +75,7 @@ public struct DAW: Hashable, Sendable {
 
 /// Предложение по очистке: какие файлы можно убрать и почему.
 public struct CleanupSuggestion: Identifiable, Hashable, Sendable {
-    public enum Kind: String, Sendable { case unusedFormat, vst2WithVST3, olderVersion }
+    public enum Kind: String, Sendable { case unusedFormat, vst2WithVST3, olderVersion, duplicates }
     public var id: String
     public var kind: Kind
     public var title: String
@@ -87,8 +87,20 @@ public struct CleanupSuggestion: Identifiable, Hashable, Sendable {
 
 public enum Cleanup {
     /// Подсказки по очистке. Ничего не удаляет: только какие файлы выбрать.
-    public static func suggestions(_ r: ScanResult, daws: [DAW]) -> [CleanupSuggestion] {
+    public static func suggestions(_ r: ScanResult, daws: [DAW], duplicates: [DuplicateGroup]? = nil) -> [CleanupSuggestion] {
         var out: [CleanupSuggestion] = []
+        // 0. Дубликаты: одна и та же вещь в двух местах — DAW загрузит только одну копию
+        let dups = duplicates ?? Duplicates.find(r)
+        if !dups.isEmpty {
+            let names = dups.map { "\($0.name) \($0.format.rawValue)" }
+            out.append(CleanupSuggestion(
+                id: "duplicates", kind: .duplicates,
+                title: "Дубликаты: один плагин лежит в двух местах",
+                detail: "Одинаковые файлы в разных папках (например, и в /Library, и в ~/Library): " + names.prefix(6).joined(separator: "; ")
+                    + (names.count > 6 ? " и ещё \(names.count - 6)" : "")
+                    + ". Отмечаются лишние копии, остаётся самая новая версия. Можно не удалять, а нажать «Отключить».",
+                files: dups.flatMap(\.extras), pluginCount: Set(dups.map(\.pluginID)).count))
+        }
         let used = daws.reduce(into: Set<PluginFormat>()) { $0.formUnion($1.formats) }
         let plugins = r.plugins.filter { !$0.viaShell }  // Waves: формат = общая оболочка, тут не трогаем
 
@@ -97,7 +109,7 @@ public enum Cleanup {
             for f in PluginFormat.allCases where !used.contains(f) {
                 // Только плагины, у которых есть и формат, нужный установленной DAW: тогда сам плагин останется.
                 // Если формат у плагина единственный — не предлагаем (его могла бы загружать неизвестная нам программа).
-                let ps = plugins.filter { p in p.has(f) && PluginFormat.allCases.contains { $0 != f && used.contains($0) && p.has($0) } }
+                let ps = plugins.filter { p in p.has(f) && PluginFormat.allCases.contains { $0 != f && used.contains($0) && p.isActive($0) } }
                 guard !ps.isEmpty else { continue }
                 let files = ps.flatMap { $0.formats[f] ?? [] }
                 out.append(CleanupSuggestion(
@@ -112,7 +124,7 @@ public enum Cleanup {
         let vst3Users = daws.filter { $0.formats.contains(.VST3) }
         let vst2Only = daws.filter { $0.formats.contains(.VST2) && !$0.formats.contains(.VST3) }
         if used.contains(.VST2) || daws.isEmpty, vst2Only.isEmpty {
-            let ps = plugins.filter { $0.has(.VST2) && $0.has(.VST3) }
+            let ps = plugins.filter { $0.has(.VST2) && $0.isActive(.VST3) }
             if !ps.isEmpty {
                 out.append(CleanupSuggestion(
                     id: "vst2-with-vst3", kind: .vst2WithVST3,
@@ -129,7 +141,8 @@ public enum Cleanup {
             var groups: [String: [(Plugin, [Int], Bool)]] = [:]
             // Universal Audio (UAD-2): «Legacy» и прошлые версии — отдельные лицензии (часто именно они идут с железом).
             if v.vendor.lowercased().contains("universal audio") || v.vendor.lowercased() == "uad" { continue }
-            for p in v.plugins where !p.viaShell {
+            // Полностью отключённые не считаются ни «новой», ни «старой» версией
+            for p in v.plugins where !p.viaShell && p.ownFiles.contains(where: { !PathRules.isUnused($0) }) {
                 let (base, ver, legacy) = versionKey(p.name)
                 guard !base.isEmpty else { continue }
                 groups[base, default: []].append((p, ver, legacy))

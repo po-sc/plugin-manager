@@ -22,6 +22,11 @@ public struct ScanLocations: Sendable {
             (.VST2, sys + "/VST"), (.VST2, usr + "/VST"),
             (.CLAP, sys + "/CLAP"), (.CLAP, usr + "/CLAP"),
             (.AAX, aaxActive), (.AAX, aaxUnused),
+            // Отключённые приложением (кнопка «Отключить»): DAW туда не смотрят
+            (.AU, sys + " (Unused)/Components"), (.AU, usr + " (Unused)/Components"),
+            (.VST3, sys + " (Unused)/VST3"), (.VST3, usr + " (Unused)/VST3"),
+            (.VST2, sys + " (Unused)/VST"), (.VST2, usr + " (Unused)/VST"),
+            (.CLAP, sys + " (Unused)/CLAP"), (.CLAP, usr + " (Unused)/CLAP"),
         ], wavesRoot: "/Applications/Waves")
     }
 
@@ -59,12 +64,35 @@ public enum Scanner {
             }
         }
         // Один и тот же путь мог попасть дважды (симлинк, вложенные папки) — оставляем первый.
-        var seen = Set<String>()
-        found = found.filter { seen.insert($0.path).inserted }
+        // Один и тот же бандл мог попасть дважды: тот же путь, папка-симлинк (~/…/Components → /Library/…/Components)
+        // или симлинк на бандл. Оставляем по одному на настоящий файл, причём не ссылку, а сам бандл.
+        var byReal: [String: Int] = [:]
+        var unique: [FoundBundle] = []
+        for b in found {
+            let real = realPath(b.path)
+            if let i = byReal[real] {
+                if isSymlink(unique[i].path) && !isSymlink(b.path) { unique[i] = b }
+                continue
+            }
+            byReal[real] = unique.count
+            unique.append(b)
+        }
+        found = unique
         let waves = findWaves(root: loc.wavesRoot)
         var result = Grouper.group(found, waves: waves)
         fillInstallDates(&result)
         return result
+    }
+
+    /// Настоящий путь (симлинки раскрыты).
+    public static func realPath(_ p: String) -> String {
+        guard let r = realpath(p, nil) else { return p }
+        defer { free(r) }
+        return String(cString: r)
+    }
+
+    static func isSymlink(_ p: String) -> Bool {
+        (try? FileManager.default.attributesOfItem(atPath: p))?[.type] as? FileAttributeType == .typeSymbolicLink
     }
 
     /// Дата установки плагина: самое свежее время создания его собственных файлов.

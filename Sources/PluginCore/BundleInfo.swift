@@ -11,9 +11,17 @@ public struct BundleInfo: Hashable, Sendable {
     public var getInfo: String?
     /// доп.: VST3 Contents/Resources/moduleinfo.json → "Factory Info" → "Vendor"
     public var moduleVendor: String?
+    /// AudioComponents[0]: type / subtype / manufacturer (для auval).
+    public var auType: String?
+    public var auSubtype: String?
+    public var auManufacturer: String?
+    /// CFBundleExecutable — бинарник в Contents/MacOS (для проверки архитектур).
+    public var executable: String?
 
     public init(bundleID: String? = nil, shortVersion: String? = nil, bundleVersion: String? = nil, auName: String? = nil,
-                copyright: String? = nil, getInfo: String? = nil, moduleVendor: String? = nil) {
+                copyright: String? = nil, getInfo: String? = nil, moduleVendor: String? = nil,
+                auType: String? = nil, auSubtype: String? = nil, auManufacturer: String? = nil, executable: String? = nil) {
+        self.auType = auType; self.auSubtype = auSubtype; self.auManufacturer = auManufacturer; self.executable = executable
         self.bundleID = bundleID; self.shortVersion = shortVersion; self.bundleVersion = bundleVersion
         self.auName = auName; self.copyright = copyright; self.getInfo = getInfo; self.moduleVendor = moduleVendor
     }
@@ -39,8 +47,12 @@ public struct BundleInfo: Hashable, Sendable {
             info.bundleVersion = str("CFBundleVersion")
             info.copyright = str("NSHumanReadableCopyright")
             info.getInfo = str("CFBundleGetInfoString")
+            info.executable = str("CFBundleExecutable")
             if let ac = d["AudioComponents"] as? [[String: Any]], let first = ac.first {
                 info.auName = first["name"] as? String
+                info.auType = first["type"] as? String
+                info.auSubtype = first["subtype"] as? String
+                info.auManufacturer = first["manufacturer"] as? String
             }
         }
         if path.lowercased().hasSuffix(".vst3") {

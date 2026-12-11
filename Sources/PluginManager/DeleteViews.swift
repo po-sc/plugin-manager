@@ -33,7 +33,7 @@ struct SelectionBar: View {
             if !app.selection.isEmpty || app.deleting {
                 bar(color: Theme.danger) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(app.deleting ? "Переношу в Корзину…" : app.selectionTitle)
+                        Text(app.deleting ? "Переношу…" : app.selectionTitle)
                             .font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.fg)
                         Text(sizeText).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.muted)
                     }
@@ -42,7 +42,15 @@ struct SelectionBar: View {
                     LinkButton(title: "Снять выбор", icon: "xmark.circle") { app.clearSelection() }
                         .disabled(app.deleting)
                         .help("Снять все галочки (⇧⌘D)")
-                    DangerButton(title: app.deleting ? "Удаляю…" : "Удалить в Корзину…", disabled: app.deleting) {
+                    if !app.deleting && !app.selectionToEnable.isEmpty {
+                        ToolButton(title: "Включить", icon: "play.circle") { app.setPluginsEnabled(true) }
+                            .help("Вернуть отключённые файлы на место — DAW снова их увидят")
+                    }
+                    if !app.deleting && !app.selectionToDisable.isEmpty {
+                        ToolButton(title: "Отключить", icon: "pause.circle") { app.setPluginsEnabled(false) }
+                            .help("Не удалять, а убрать из DAW: файлы переедут в папку «… (Unused)», вернуть можно в любой момент")
+                    }
+                    DangerButton(title: app.deleting ? "Подожди…" : "Удалить в Корзину…", disabled: app.deleting) {
                         app.openConfirm()
                     }
                     .help("Покажет всё, что уйдёт в Корзину, и спросит подтверждение")

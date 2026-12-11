@@ -201,7 +201,7 @@ struct CleanupCard: View {
     @EnvironmentObject var app: AppState
     var s: CleanupSuggestion
     var icon: String {
-        switch s.kind { case .unusedFormat: return "rectangle.badge.xmark"; case .vst2WithVST3: return "arrow.triangle.swap"; case .olderVersion: return "clock.badge.xmark" }
+        switch s.kind { case .unusedFormat: return "rectangle.badge.xmark"; case .vst2WithVST3: return "arrow.triangle.swap"; case .olderVersion: return "clock.badge.xmark"; case .duplicates: return "square.on.square" }
     }
     var body: some View {
         HStack(alignment: .top, spacing: 12) {

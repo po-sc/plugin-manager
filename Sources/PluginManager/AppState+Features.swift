@@ -48,6 +48,7 @@ extension AppState {
             setCleanupSizes(sz)
         }
         refreshLibraries(plugins: plugins, folders: folders)
+        refreshExtras(r)
     }
 
     func refreshLibraries(plugins: [Plugin]? = nil, folders: [String]? = nil) {

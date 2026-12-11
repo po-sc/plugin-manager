@@ -93,7 +93,8 @@ public enum Grouper {
             if let bid = it.b.info.bundleID, !bid.isEmpty, !g.p.bundleIDs.contains(bid) { g.p.bundleIDs.append(bid) }
             let ver = it.b.info.version
             if it.b.format == .AU {
-                if !ver.isEmpty { g.p.version = ver }
+                // Несколько AU-копий (дубликаты) — показываем самую новую версию
+                if !ver.isEmpty && (!g.hasAU || Duplicates.compareVersions(ver, g.p.version) > 0) { g.p.version = ver }
                 g.hasAU = true
                 g.p.vendorSource = it.source
             } else if g.p.version.isEmpty && !g.hasAU {
@@ -124,8 +125,10 @@ public enum Grouper {
         let vendors = byVendor
             .map { VendorGroup(vendor: $0.key, plugins: $0.value.sorted { sortKey($0) < sortKey($1) }) }
             .sorted { $0.vendor.lowercased() < $1.vendor.lowercased() }
-        return ScanResult(vendors: vendors, shells: shells, bundles: found.map(\.path),
-                          wavesBundles: waves.map(\.path), scannedAt: scannedAt)
+        var r = ScanResult(vendors: vendors, shells: shells, bundles: found.map(\.path),
+                           wavesBundles: waves.map(\.path), scannedAt: scannedAt)
+        for b in found { r.info[b.path] = b.info }
+        return r
     }
 
     private static func sortKey(_ p: Plugin) -> String { p.name.lowercased() + "\u{1}" + (p.bundle ?? "") }

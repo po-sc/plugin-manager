@@ -143,6 +143,8 @@ public struct ScanResult: Sendable {
     /// Waves .bundle из /Applications/Waves/Plug-Ins V*.
     public var wavesBundles: [String]
     public var scannedAt: Date
+    /// Info.plist каждого найденного бандла (путь → данные): версии копий, AU-описание для auval.
+    public var info: [String: BundleInfo] = [:]
 
     public init(vendors: [VendorGroup], shells: [WaveShell] = [], bundles: [String] = [], wavesBundles: [String] = [], scannedAt: Date = Date()) {
         self.vendors = vendors; self.shells = shells; self.bundles = bundles; self.wavesBundles = wavesBundles; self.scannedAt = scannedAt
@@ -171,6 +173,7 @@ public struct WavesAAXWarning: Hashable, Sendable {
 }
 
 public enum PathRules {
+    /// Отключён: лежит в «Plug-Ins (Unused)» (так делает Pro Tools для AAX; так же отключает и приложение).
     public static func isUnused(_ path: String) -> Bool { path.contains("/Plug-Ins (Unused)/") }
     public static func isWaveShell(_ path: String) -> Bool {
         (path as NSString).lastPathComponent.hasPrefix("WaveShell")

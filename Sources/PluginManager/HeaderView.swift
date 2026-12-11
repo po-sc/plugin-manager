@@ -17,13 +17,28 @@ struct HeaderView: View {
                     .help("Только плагины, у которых нет VST3")
                 Chip(title: "Недавние", icon: "clock", on: app.recentOnly) { app.recentOnly.toggle() }
                     .help("Установленные или обновлённые за последние 30 дней")
+                Chip(title: "Избранное" + (app.favoritesCount > 0 ? " \(app.favoritesCount)" : ""), icon: "star", on: app.favoritesOnly) {
+                    app.favoritesOnly.toggle()
+                }
+                .help("Только отмеченные звёздочкой")
+                if !app.duplicates.isEmpty || app.duplicatesOnly {
+                    Chip(title: "Дубликаты \(app.duplicateIDs.count)", icon: "square.on.square", on: app.duplicatesOnly) { app.duplicatesOnly.toggle() }
+                        .help("Плагины, у которых одна и та же копия лежит в нескольких папках")
+                }
+                if app.disabledCount > 0 || app.disabledOnly {
+                    Chip(title: "Отключённые \(app.disabledCount)", icon: "pause.circle", on: app.disabledOnly) { app.disabledOnly.toggle() }
+                        .help("Плагины с отключёнными форматами (лежат в «Plug-Ins (Unused)»)")
+                }
                 SortMenu()
                 Spacer(minLength: 8)
-                SelectShownButton()
                 IconButton(systemImage: "rectangle.expand.vertical", help: "Раскрыть всех вендоров") { app.expandAll() }
                 IconButton(systemImage: "rectangle.compress.vertical", help: "Свернуть всех вендоров") { app.collapseAll() }
             }
-            StatusLine()
+            HStack(spacing: 8) {
+                StatusLine()
+                Spacer(minLength: 8)
+                SelectShownButton()
+            }
         }
     }
 }
@@ -255,6 +270,10 @@ struct StatusLine: View {
         HStack(spacing: 6) {
             Text(text).font(.system(size: 12.5)).monospacedDigit().foregroundStyle(Theme.muted)
             if app.scanning { ProgressView().controlSize(.small).scaleEffect(0.8) }
+            if let p = app.auProgress {
+                Text("· проверка плагинов \(p.done)/\(p.total)").font(.system(size: 12.5)).monospacedDigit().foregroundStyle(Theme.muted)
+                ProgressView().controlSize(.small).scaleEffect(0.7)
+            }
             if app.leftoversLoading && app.result != nil {
                 Text("· ищу остатки удалённых плагинов…").font(.system(size: 12.5)).foregroundStyle(Theme.muted)
                 ProgressView().controlSize(.small).scaleEffect(0.7)
@@ -268,6 +287,9 @@ struct StatusLine: View {
         if let f = app.formatFilter { s += " · только \(f.rawValue)" }
         if app.missingVST3 { s += " · без VST3" }
         if app.recentOnly { s += " · за 30 дней" }
+        if app.favoritesOnly { s += " · избранное" }
+        if app.duplicatesOnly { s += " · дубликаты" }
+        if app.disabledOnly { s += " · отключённые" }
         s += " · сканирование \(Fmt.time(r.scannedAt))"
         return s
     }

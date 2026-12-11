@@ -41,11 +41,19 @@ struct ContentView: View {
                 }
                 .help("Что можно убрать: форматы, которые не нужны твоим DAW, старые версии")
                 .disabled(app.result == nil || app.deleting)
+                Button { app.showAUCheck = true } label: {
+                    Label(app.auProblems.isEmpty ? "Проверка" : "Проверка (\(app.auProblems.count))", systemImage: "checkmark.shield")
+                }
+                .help("Проверить плагины всех форматов: подпись, Apple Silicon, карантин; AU — ещё и как Logic (auval)")
+                .disabled(app.result == nil)
                 Button { app.showHistory = true } label: { Label("История", systemImage: "clock.arrow.circlepath") }
                     .help("Что установлено, обновлено и удалено — с возможностью вернуть")
                 Menu {
                     Button("Отчёт PDF…") { app.export(.pdf) }
                     Button("Отчёт HTML…") { app.export(.html) }
+                    Divider()
+                    Button("Список для переезда на новый Мак (PDF)…") { app.exportMigration(pdf: true) }
+                    Button("Список для переезда на новый Мак (HTML)…") { app.exportMigration(pdf: false) }
                     Divider()
                     Button("Таблица CSV (Excel, Numbers)…") { app.export(.csv) }
                 } label: { Label("Экспорт", systemImage: "square.and.arrow.up") }
@@ -63,6 +71,7 @@ struct ContentView: View {
         .sheet(isPresented: $app.showLeftovers) { LeftoversSheet().environmentObject(app).sheetStyle() }
         .sheet(isPresented: $app.showHistory) { HistorySheet().environmentObject(app).sheetStyle() }
         .sheet(isPresented: $app.showCleanup) { CleanupSheet().environmentObject(app).sheetStyle() }
+        .sheet(isPresented: $app.showAUCheck) { AUCheckSheet().environmentObject(app).sheetStyle() }
         .onChange(of: app.focusSearchTick) { _ in focusToolbarSearch() }
         .onChange(of: app.result?.scannedAt) { _ in VendorIcons.shared.load(app.vendors) }
         .onAppear {
