@@ -3,7 +3,7 @@ import Foundation
 /// Проверка AU так же, как это делает Logic: системной утилитой `auval`. Плюс архитектуры бинарника —
 /// плагин «только Intel» Logic на Apple Silicon не покажет (только в режиме Rosetta).
 public enum AUCheck {
-    public enum Status: String, Codable, Sendable { case passed, failed, timeout, notRegistered, intelOnly, noDescription, noBinary, badSignature, quarantined }
+    public enum Status: String, Codable, Sendable { case passed, failed, timeout, notRegistered, intelOnly, noDescription, noBinary, badSignature, quarantined, loadFailed, noEntry, crashed }
 
     public struct Result: Codable, Sendable, Hashable {
         public var status: Status
@@ -28,18 +28,24 @@ public enum AUCheck {
             case .noBinary: return "нет бинарника"
             case .badSignature: return "подпись повреждена"
             case .quarantined: return "в карантине macOS"
+            case .loadFailed: return "не загружается"
+            case .noEntry: return "не отвечает"
+            case .crashed: return "падает при загрузке"
             }
         }
         public var explanation: String {
             switch status {
             case .passed: return "Logic его загрузит."
             case .failed: return "Logic отключит его при сканировании. Обычно помогает обновить или переустановить плагин."
-            case .timeout: return "auval не дождался ответа за 60 секунд — плагин мог зависнуть (часто ждёт авторизации)."
+            case .timeout: return "Плагин не ответил за 60 секунд при пробной загрузке — мог зависнуть (часто ждёт авторизации)."
             case .notRegistered: return "Файл лежит на месте, но система не зарегистрировала компонент. Перезагрузи Мак или переустанови плагин."
             case .intelOnly: return "В бинарнике нет кода для Apple Silicon: Logic увидит плагин, только если запустить его через Rosetta."
             case .noDescription: return "В Info.plist нет AudioComponents — DAW такой AU не найдёт."
             case .noBinary: return "В бандле нет исполняемого файла (Contents/MacOS) — установка неполная. Переустанови плагин."
             case .badSignature: return "Подпись кода не сходится — на Apple Silicon macOS не даст его загрузить (DAW упадёт или пропустит плагин). Переустанови с сайта вендора."
+            case .loadFailed: return "macOS не может загрузить бинарник — DAW его тоже не загрузит. Чаще всего не хватает библиотеки или фреймворка из установщика. Переустанови плагин."
+            case .noEntry: return "Бинарник загружается, но плагин не отвечает через свою точку входа — DAW его не покажет. Переустанови или обнови плагин."
+            case .crashed: return "Плагин упал при пробной загрузке (в отдельном процессе). В DAW он, скорее всего, тоже уронит сканирование. Обнови или переустанови его."
             case .quarantined: return "Файл помечен как скачанный из интернета и ещё не одобрен — DAW может его заблокировать («разработчик не подтверждён»). Если источнику доверяешь, сними карантин: xattr -dr com.apple.quarantine <путь>."
             }
         }
@@ -158,7 +164,7 @@ public struct AUCheckStore: Codable, Sendable {
     public var results: [String: AUCheck.Result] = [:]
     /// Версия правил проверки: старые результаты (другие правила) не используются.
     public var schema: Int? = AUCheckStore.currentSchema
-    public static let currentSchema = 2
+    public static let currentSchema = 3
     public init() {}
 
     public func current(_ path: String, version: String, mtime: Double) -> AUCheck.Result? {
@@ -189,8 +195,9 @@ public enum AUCheckRunner {
     public static let timeout: TimeInterval = 60
 
     /// Проверить один плагин любого формата (блокирующе): бинарник, архитектуры, карантин, подпись кода; у AU ещё auval.
+    /// `prober` — путь к нашему исполняемому файлу: VST3/VST2/CLAP/AAX пробуются загрузкой в нём (`--probe`), в отдельном процессе.
     public static func check(path: String, info: BundleInfo, format: PluginFormat = .AU,
-                             appleSilicon: Bool = AUCheck.isAppleSilicon) -> AUCheck.Result {
+                             appleSilicon: Bool = AUCheck.isAppleSilicon, prober: String? = nil) -> AUCheck.Result {
         let m = AUCheck.mtime(path), v = info.version
         guard AUCheck.executable(bundle: path, info: info) != nil else { return .init(status: .noBinary, mtime: m, version: v) }
         if appleSilicon && AUCheck.isIntelOnly(bundle: path, info: info) { return .init(status: .intelOnly, mtime: m, version: v) }
@@ -201,7 +208,16 @@ public enum AUCheckRunner {
         if let rc, rc != 0, let reason = AUCheck.signatureProblem(sig) {
             return .init(status: .badSignature, message: reason, mtime: m, version: v)
         }
-        guard format == .AU else { return .init(status: .passed, mtime: m, version: v) }
+        guard format == .AU else {
+            guard let prober else { return .init(status: .passed, mtime: m, version: v) }
+            let (code, out) = run(prober, ["--probe", format.rawValue, path], timeout: timeout)
+            guard code != nil else { return .init(status: .timeout, mtime: m, version: v) }
+            guard let o = Probe.Outcome.parse(out) else {
+                return .init(status: .crashed, message: "процесс пробы завершился без ответа (код \(code!))", mtime: m, version: v)
+            }
+            if o.ok { return .init(status: .passed, message: o.detail, mtime: m, version: v) }
+            return .init(status: o.kind == "load" ? .loadFailed : .noEntry, message: o.detail, mtime: m, version: v)
+        }
         guard let args = AUCheck.arguments(info) else { return .init(status: .noDescription, mtime: m, version: v) }
         let (code, out) = run("/usr/bin/auval", args, timeout: timeout)
         guard let code else { return .init(status: .timeout, mtime: m, version: v) }
@@ -243,6 +259,7 @@ public enum AUCheckRunner {
 
     /// Проверить список (параллельно `width` процессов). `progress(готово, всего)` — из фоновых потоков.
     public static func checkAll(_ items: [(path: String, info: BundleInfo, format: PluginFormat)], width: Int = 4,
+                                prober: String? = nil,
                                 cancelled: @escaping @Sendable () -> Bool = { false },
                                 progress: @escaping @Sendable (String, AUCheck.Result, Int, Int) -> Void) {
         let q = DispatchQueue(label: "auval", attributes: .concurrent)
@@ -256,7 +273,7 @@ public enum AUCheckRunner {
             if cancelled() { sem.signal(); break }
             group.enter()
             q.async {
-                let r = check(path: it.path, info: it.info, format: it.format, appleSilicon: silicon)
+                let r = check(path: it.path, info: it.info, format: it.format, appleSilicon: silicon, prober: prober)
                 let n = counter.increment()
                 progress(it.path, r, n, items.count)
                 sem.signal()

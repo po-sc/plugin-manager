@@ -5,6 +5,13 @@ import PluginCore
 // `PluginManager --report` — сканирование в терминал без окна (сверка с диском).
 // `PluginManager --json` — результат сканирования в JSON (формат sample_data.json).
 let args = CommandLine.arguments
+if let i = args.firstIndex(of: "--probe"), i + 2 < args.count, let f = PluginFormat(rawValue: args[i + 1]) {
+    // Проба одного плагина в этом (отдельном) процессе. Выход без деструкторов: код плагина может зависнуть на выгрузке.
+    let o = Probe.run(format: f, bundle: args[i + 2])
+    print(o.line)
+    fflush(stdout)
+    _exit(0)
+}
 if args.contains("--report") {
     print(Report.text(Scanner.scan()))
     exit(0)
@@ -42,10 +49,11 @@ if args.contains("--aucheck") || args.contains("--check") {
     let r = Scanner.scan()
     let onlyAU = args.contains("--aucheck")
     var items = PluginChecks.items(r).filter { !onlyAU || $0.format == .AU }
+    if let i = args.firstIndex(of: "--format"), i + 1 < args.count, let f = PluginFormat(rawValue: args[i + 1]) { items = items.filter { $0.format == f } }
     if let i = args.firstIndex(of: onlyAU ? "--aucheck" : "--check"), i + 1 < args.count, let n = Int(args[i + 1]) { items = Array(items.prefix(n)) }
     final class Bad: @unchecked Sendable { var n = 0; let lock = NSLock() }
     let bad = Bad()
-    AUCheckRunner.checkAll(items) { path, res, done, total in
+    AUCheckRunner.checkAll(items, prober: Bundle.main.executablePath) { path, res, done, total in
         bad.lock.lock(); defer { bad.lock.unlock() }
         if res.isProblem { bad.n += 1; print("✗ [\(res.status.rawValue)] \(path)  \(res.message)") }
         if done % 25 == 0 || done == total { print("… \(done)/\(total)") }

@@ -262,4 +262,20 @@ final class V202Tests: XCTestCase {
         XCTAssertEqual(names, ["BBC", "LABS"])
         XCTAssertFalse(libs.contains { $0.name == "Mix" })
     }
+
+    func testProbeParsingAndErrors() throws {
+        let out = "plugin says hi\n" + Probe.Outcome(ok: true, kind: "ok", detail: "фабрика отвечает, классов: 2").line + "\nbye\n"
+        XCTAssertEqual(Probe.Outcome.parse(out), Probe.Outcome(ok: true, kind: "ok", detail: "фабрика отвечает, классов: 2"))
+        XCTAssertNil(Probe.Outcome.parse("crash, no marker"))
+        XCTAssertEqual(Probe.shortDlError("dlopen(/x/Foo.vst3/Contents/MacOS/Foo, 0x0002): Library not loaded: @rpath/Bar.framework/Versions/A/Bar\n  Referenced from: …"),
+                       "не хватает библиотеки: Bar")
+        XCTAssertEqual(Probe.shortDlError("dlopen(/x, 2): Symbol not found: _foo\n  Referenced from"), "не найден символ _foo")
+        // Не Mach-O — dlopen отказывает, проба сообщает «не загружается», а не падает
+        let m = FakeMac()
+        let b = m.bundle(m.sys + "/VST3/Broken.vst3", ["CFBundleExecutable": "Broken"])
+        m.file(b + "/Contents/MacOS/Broken", "not a binary")
+        let o = Probe.run(format: .VST3, bundle: b)
+        XCTAssertFalse(o.ok)
+        XCTAssertEqual(o.kind, "load")
+    }
 }

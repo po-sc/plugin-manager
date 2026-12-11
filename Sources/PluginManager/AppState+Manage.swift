@@ -137,7 +137,7 @@ extension AppState {
         let box = WeakBox(self)
         // Результаты идут в главный поток по порядку (DispatchQueue.main — FIFO), «готово» — последним.
         DispatchQueue.global(qos: .utility).async {
-            AUCheckRunner.checkAll(items, width: 6, cancelled: { flag.isSet }) { path, res, n, total in
+            AUCheckRunner.checkAll(items, width: 6, prober: Bundle.main.executablePath, cancelled: { flag.isSet }) { path, res, n, total in
                 DispatchQueue.main.async { MainActor.assumeIsolated { box.value?.auChecked(path, res, n, total, gen) } }
             }
             DispatchQueue.main.async { MainActor.assumeIsolated { box.value?.auFinished() } }
