@@ -12,20 +12,20 @@ struct AUCheckSheet: View {
         let problems = app.auProblems
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Проверка плагинов").font(.system(size: 18, weight: .bold))
-                Text("Каждый плагин пробно загружается в отдельном процессе — как при сканировании в DAW, но если плагин упадёт или зависнет, пострадает только проба. AU проходят системную проверку auval (как в Logic); VST3 и CLAP должны отдать свою фабрику плагинов, VST2 — создать экземпляр, AAX — загрузиться и показать точку входа. Плюс для всех: версия для Apple Silicon, подпись кода и карантин macOS. Результат запоминается: потом проверяются только новые и обновлённые.")
-                    .font(.system(size: 12.5)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                Text("Проверка плагинов").font(.ui(17, .semibold)).foregroundStyle(Theme.fg)
+                Text("Каждый плагин пробно загружается в отдельном процессе, как при сканировании в DAW. Ещё проверяются подпись, версия для Apple Silicon и карантин macOS.")
+                    .font(.ui(12.5)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 10) {
                 if let p = app.auProgress {
                     ProgressView(value: Double(p.done), total: Double(max(p.total, 1))).frame(width: 240)
-                    Text("\(p.done) из \(p.total)").font(.system(size: 12.5)).monospacedDigit().foregroundStyle(Theme.muted)
+                    Text("\(p.done) из \(p.total)").font(.ui(12.5)).monospacedDigit().foregroundStyle(Theme.muted)
                     Spacer()
                     ToolButton(title: "Остановить", icon: "stop.circle") { app.cancelAUCheck() }
                 } else {
                     Text(checked == 0 ? "Ещё не проверялись: \(Fmt.n(total, "файл", "файла", "файлов"))."
                          : "Проверено \(checked) из \(total)" + (problems.isEmpty ? " — проблем нет." : " — проблемных: \(problems.count)."))
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.ui(13, .medium))
                     Spacer()
                     if checked < total {
                         ToolButton(title: checked == 0 ? "Проверить все" : "Проверить новые (\(total - checked))", icon: "checkmark.shield") {
@@ -41,7 +41,7 @@ struct AUCheckSheet: View {
                 if problems.isEmpty {
                     VStack(spacing: 8) {
                         Image(systemName: checked == 0 ? "checkmark.shield" : "checkmark.seal")
-                            .font(.system(size: 28)).foregroundStyle(checked == 0 ? Theme.muted : Theme.ok)
+                            .font(.ui(28)).foregroundStyle(checked == 0 ? Theme.muted : Theme.ok)
                         Text(app.auChecking ? "Проверяю… проблемные появятся здесь." :
                              checked == 0 ? "Нажми «Проверить все» — займёт несколько минут." : "Все проверенные плагины в порядке.")
                             .foregroundStyle(Theme.muted)
@@ -69,7 +69,7 @@ struct AUCheckSheet: View {
                     .help("Поставить галочки — дальше «Отключить» или «Удалить в Корзину»")
                 }
                 Spacer()
-                ToolButton(title: "Готово", shortcut: .defaultAction) { dismiss() }
+                ToolButton(title: "Готово", primary: true, shortcut: .defaultAction) { dismiss() }
             }
         }
         .padding(20)
@@ -85,14 +85,14 @@ struct AUProblemRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: result.status == .intelOnly ? "cpu" : "exclamationmark.triangle.fill")
-                .font(.system(size: 16)).foregroundStyle(result.status == .intelOnly ? Theme.muted : Theme.danger).frame(width: 22)
+                .font(.ui(16)).foregroundStyle(result.status == .intelOnly ? Theme.muted : Theme.dangerText).frame(width: 22)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text("\(plugin.vendor) · \(plugin.name)").font(.system(size: 13, weight: .semibold))
+                    Text("\(plugin.vendor) · \(plugin.name)").font(.ui(13, .semibold))
                     Pill(text: format.rawValue, color: Theme.color(format))
-                    Badge(text: result.title, tint: result.status == .intelOnly ? Theme.muted : Theme.danger)
+                    Badge(text: result.title, tint: result.status == .intelOnly ? Theme.muted : Theme.dangerText)
                 }
-                Text(result.explanation).font(.system(size: 12)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                Text(result.explanation).font(.ui(12)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                 if !result.message.isEmpty {
                     Text(result.message).font(Theme.monoSmall).foregroundStyle(Theme.muted).textSelection(.enabled)
                 }
@@ -102,6 +102,6 @@ struct AUProblemRow: View {
             IconButton(systemImage: "folder", help: "Показать в Finder") { Finder.reveal(path) }
         }
         .padding(12)
-        .card()
+        .card(fill: Theme.deep)
     }
 }

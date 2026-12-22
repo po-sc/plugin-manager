@@ -10,23 +10,22 @@ struct HeaderView: View {
         VStack(alignment: .leading, spacing: 12) {
             UpdateBanner()
             if let w = app.result?.wavesAAXWarning { WavesCallout(w: w) }
-            if !app.leftovers.isEmpty && !app.leftoversHidden { LeftoversCallout() }
             Meters()
             HStack(spacing: 8) {
                 Chip(title: "Без VST3", icon: "line.3.horizontal.decrease", on: app.missingVST3) { app.missingVST3.toggle() }
                     .help("Только плагины, у которых нет VST3")
                 Chip(title: "Недавние", icon: "clock", on: app.recentOnly) { app.recentOnly.toggle() }
                     .help("Установленные или обновлённые за последние 30 дней")
-                Chip(title: "Избранное" + (app.favoritesCount > 0 ? " \(app.favoritesCount)" : ""), icon: "star", on: app.favoritesOnly) {
+                Chip(title: "Избранное", icon: "star", count: app.favoritesCount > 0 ? app.favoritesCount : nil, on: app.favoritesOnly) {
                     app.favoritesOnly.toggle()
                 }
                 .help("Только отмеченные звёздочкой")
                 if !app.duplicates.isEmpty || app.duplicatesOnly {
-                    Chip(title: "Дубликаты \(app.duplicateIDs.count)", icon: "square.on.square", on: app.duplicatesOnly) { app.duplicatesOnly.toggle() }
+                    Chip(title: "Дубликаты", icon: "square.on.square", count: app.duplicateIDs.count, on: app.duplicatesOnly) { app.duplicatesOnly.toggle() }
                         .help("Плагины, у которых одна и та же копия лежит в нескольких папках")
                 }
                 if app.disabledCount > 0 || app.disabledOnly {
-                    Chip(title: "Отключённые \(app.disabledCount)", icon: "pause.circle", on: app.disabledOnly) { app.disabledOnly.toggle() }
+                    Chip(title: "Отключённые", icon: "pause.circle", count: app.disabledCount, on: app.disabledOnly) { app.disabledOnly.toggle() }
                         .help("Плагины с отключёнными форматами (лежат в «Plug-Ins (Unused)»)")
                 }
                 SortMenu()
@@ -47,6 +46,7 @@ struct SortMenu: View {
     @EnvironmentObject var app: AppState
     /// В «Библиотеках» даты установки нет — только имя и размер.
     var modes: [AppState.SortMode] = AppState.SortMode.allCases
+    @State private var hover = false
     var body: some View {
         Menu {
             Picker("Сортировка", selection: $app.sortMode) {
@@ -54,16 +54,20 @@ struct SortMenu: View {
             }
             .pickerStyle(.inline)
         } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "arrow.up.arrow.down").font(.system(size: 11, weight: .semibold))
-                Text((modes.contains(app.sortMode) ? app.sortMode : .name).title).font(.system(size: 12.5))
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.up.arrow.down").font(.system(size: 11, weight: .medium))
+                Text((modes.contains(app.sortMode) ? app.sortMode : .name).title).font(.ui(12.5, .medium))
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.faint)
             }
+            .padding(.horizontal, 11).frame(height: UI.chipHeight)
+            .foregroundStyle(Theme.text)
+            .background(RoundedRectangle(cornerRadius: UI.radius, style: .continuous).fill(Theme.plate))
+            .hoverFill(hover, radius: UI.radius)
+            .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        .onHover { hover = $0 }
         .fixedSize()
-        .padding(.horizontal, 11).frame(height: UI.chipHeight)
-        .background(Capsule().fill(Theme.panel))
-        .overlay(Capsule().strokeBorder(Theme.line.opacity(0.8)))
         .help("Порядок вендоров и плагинов")
     }
 }
@@ -78,12 +82,12 @@ struct UpdateBanner: View {
         case .available(let r) where !updater.dismissed:
             banner(icon: "arrow.down.circle.fill", tint: Theme.ok) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Доступна версия \(r.version)").font(.system(size: 13.5, weight: .semibold))
+                    Text("Доступна версия \(r.version)").font(.ui(13.5, .semibold))
                     Text("У тебя \(updater.currentVersion). " + (r.zipURL != nil && updater.canSelfInstall
                          ? "Обновление займёт несколько секунд, приложение перезапустится." : "Откроется страница загрузки."))
-                        .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                        .font(.ui(12)).foregroundStyle(Theme.muted)
                     if showNotes && !r.notes.isEmpty {
-                        Text(r.notes).font(.system(size: 12)).foregroundStyle(Theme.fg).textSelection(.enabled)
+                        Text(r.notes).font(.ui(12)).foregroundStyle(Theme.fg).textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true).padding(.top, 4)
                     }
                 }
@@ -95,19 +99,19 @@ struct UpdateBanner: View {
             }
         case .downloading(let p):
             banner(icon: "arrow.down.circle", tint: Theme.ok) {
-                Text("Скачиваю обновление…").font(.system(size: 13, weight: .semibold))
+                Text("Скачиваю обновление…").font(.ui(13, .semibold))
                 ProgressView(value: p).frame(width: 220)
                 Spacer()
             }
         case .installing:
             banner(icon: "gearshape.2", tint: Theme.ok) {
-                Text("Устанавливаю и перезапускаю…").font(.system(size: 13, weight: .semibold))
+                Text("Устанавливаю и перезапускаю…").font(.ui(13, .semibold))
                 ProgressView().controlSize(.small)
                 Spacer()
             }
         case .failed(let m) where !updater.dismissed:
-            banner(icon: "exclamationmark.triangle.fill", tint: Theme.danger) {
-                Text(m).font(.system(size: 12.5)).frame(maxWidth: .infinity, alignment: .leading)
+            banner(icon: "exclamationmark.triangle.fill", tint: Theme.dangerText) {
+                Text(m).font(.ui(12.5)).frame(maxWidth: .infinity, alignment: .leading)
                 if let r = updater.lastRelease, updater.failedOp == .install {
                     LinkButton(title: "Открыть страницу", icon: "safari") { updater.openPage(r) }
                 }
@@ -119,7 +123,7 @@ struct UpdateBanner: View {
             }
         case .upToDate where !updater.dismissed:
             banner(icon: "checkmark.seal.fill", tint: Theme.ok) {
-                Text("У тебя последняя версия — \(updater.currentVersion).").font(.system(size: 12.5))
+                Text("У тебя последняя версия — \(updater.currentVersion).").font(.ui(12.5))
                     .frame(maxWidth: .infinity, alignment: .leading)
                 LinkButton(title: "Закрыть", icon: "xmark") { updater.dismissed = true }
             }
@@ -134,7 +138,7 @@ struct UpdateBanner: View {
             c()
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
-        .card(tint: tint, selected: true)
+        .card(mark: tint)
         .transition(.move(edge: .top).combined(with: .opacity))
     }
 }
@@ -145,18 +149,18 @@ struct WavesCallout: View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 16)).foregroundStyle(Theme.warn)
             VStack(alignment: .leading, spacing: 4) {
-                Text("Waves не видны в Pro Tools: \(w.hidden) из \(w.total)").font(.system(size: 13.5, weight: .semibold))
+                Text("Waves не видны в Pro Tools: \(w.hidden) из \(w.total)").font(.ui(13.5, .semibold))
                 (Text("Они версии \(w.version), а нужная оболочка ")
                  + Text(w.shellNames.joined(separator: ", ")).font(Theme.mono)
                  + Text(" лежит в «Plug-Ins (Unused)». Верни её в Plug-Ins (или переустанови Waves через Waves Central) и перезапусти Pro Tools."))
-                    .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    .font(.ui(12)).foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(tint: Theme.warn, selected: true)
+        .card(mark: Theme.warn)
     }
 }
 
@@ -169,8 +173,8 @@ struct TileCheckbox: View {
         let name = format?.rawValue ?? "все плагины"
         if !files.isEmpty && app.result != nil {
             TriCheckbox(state: app.state(of: files), action: { app.toggle(files) },
-                        label: format == nil ? "Выбрать все плагины" : "Выбрать все \(name)")
-                .padding(9)
+                        label: format == nil ? "Выбрать все плагины" : "Выбрать все \(name)", onColor: format != nil && app.formatFilter == format)
+                .padding(10)
                 .help(format == nil ? "Отметить все плагины (ещё раз — снять)"
                       : "Отметить все файлы \(name) (ещё раз — снять). Waves не входят: у них один файл на все форматы")
                 .disabled(app.deleting)
@@ -189,7 +193,7 @@ struct SelectShownButton: View {
             HStack(spacing: 6) {
                 TriCheckbox(state: st, action: { app.toggle(files) }, label: "Выбрать все показанные").allowsHitTesting(false)
                 Text("Выбрать все показанные")   // подпись постоянная — ряд не «плывёт»; состояние видно по галочке
-                    .font(.system(size: 12.5)).foregroundStyle(hover ? Theme.fg : Theme.muted)
+                    .font(.ui(12.5)).foregroundStyle(hover ? Theme.fg : Theme.muted)
             }
             .padding(.horizontal, 8).frame(height: UI.chipHeight)
             .contentShape(Rectangle())
@@ -208,19 +212,19 @@ struct SelectShownButton: View {
 struct Meters: View {
     @EnvironmentObject var app: AppState
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Meter(key: "Всего", value: "\(app.totalPlugins)", hint: Fmt.n(app.vendors.count, "вендор", "вендора", "вендоров"),
-                  color: nil, icon: "square.stack.3d.up.fill", pressed: app.formatFilter == nil) { app.formatFilter = nil }
+                  color: nil, pressed: app.formatFilter == nil) { app.formatFilter = nil }
                 .overlay(alignment: .topTrailing) { TileCheckbox(format: nil) }
             ForEach(PluginFormat.allCases, id: \.self) { f in
-                Meter(key: f.rawValue, value: "\(app.count(f))", hint: f.hint, color: Theme.color(f), icon: nil,
+                Meter(key: f.rawValue, value: "\(app.count(f))", hint: f.hint, color: f,
                       pressed: app.formatFilter == f) {
                     withAnimation(.easeOut(duration: 0.15)) { app.formatFilter = app.formatFilter == f ? nil : f }
                 }
                 .overlay(alignment: .topTrailing) { TileCheckbox(format: f) }
             }
             Meter(key: "Место", value: app.pluginSizes.isEmpty ? "…" : Fmt.size(app.totalSize),
-                  hint: app.sizesLoading ? "считаю…" : "все плагины", color: nil, icon: "internaldrive.fill",
+                  hint: app.sizesLoading ? "считаю…" : "все плагины", color: nil,
                   pressed: app.sortMode == .size) {
                 withAnimation(.easeOut(duration: 0.15)) { app.sortMode = app.sortMode == .size ? .name : .size }
             }
@@ -229,38 +233,44 @@ struct Meters: View {
     }
 }
 
+/// Плитка-клавиша: выбранный формат целиком заливается своим цветом, текст на нём тёмный.
 struct Meter: View {
     @EnvironmentObject var app: AppState
     var loading: Bool { app.result == nil }
     var key: String
     var value: String
     var hint: String
-    var color: Color?
-    var icon: String?
+    var color: PluginFormat?
     var pressed: Bool
     var action: () -> Void
+    @State private var hover = false
 
     var body: some View {
+        let lit = pressed && color != nil
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
-                    if let icon { Image(systemName: icon).font(.system(size: 10, weight: .bold)) }
-                    Text(key.uppercased()).font(.system(size: 10.5, weight: .bold)).tracking(0.8)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    if let color { Circle().fill(lit ? Theme.onAccent : Theme.color(color)).frame(width: 7, height: 7) }
+                    Text(key).font(.ui(12.5, .semibold)).foregroundStyle(lit ? Theme.onAccent : Theme.text)
                 }
-                .frame(height: 14)  // значки разной высоты не меняют высоту плитки
-                .foregroundStyle(color ?? Theme.muted)
-                Text(loading ? "–" : value).font(.system(size: 22, weight: .bold, design: .rounded)).monospacedDigit()
-                    .foregroundStyle(Theme.fg).lineLimit(1).minimumScaleFactor(0.7)
-                Text(hint).font(.system(size: 11)).foregroundStyle(Theme.muted).lineLimit(1)
+                .frame(height: 16)
+                Text(loading ? "–" : value).font(.mono(21, .medium))
+                    .foregroundStyle(lit ? Theme.onAccent : Theme.fg).lineLimit(1).minimumScaleFactor(0.7)
+                Text(hint).font(.ui(11)).foregroundStyle(lit ? Theme.onAccent.opacity(0.8) : (pressed ? Theme.text : Theme.muted)).lineLimit(1)
             }
-            .padding(.horizontal, 12).padding(.vertical, 10)
+            .padding(.horizontal, 13).padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .card(tint: color ?? Theme.fg, radius: 14, selected: pressed)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(lit ? Theme.fill(color!) : (pressed ? Theme.chosen : Theme.plate)))
+            .hoverFill(hover, radius: 12, strength: lit ? 0.12 : 0.05)
+            .animation(.easeOut(duration: 0.12), value: pressed)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
+        .onHover { hover = $0 }
         .help(color == nil ? "Показать все форматы" : (pressed ? "Снять фильтр" : "Показать только \(key)"))
         .accessibilityLabel("\(key): \(value)")
+        .accessibilityAddTraits(pressed ? .isSelected : [])
     }
 }
 
@@ -268,17 +278,22 @@ struct StatusLine: View {
     @EnvironmentObject var app: AppState
     var body: some View {
         HStack(spacing: 6) {
-            Text(text).font(.system(size: 12.5)).monospacedDigit().foregroundStyle(Theme.muted)
+            Text(text).font(.ui(12.5)).monospacedDigit().foregroundStyle(Theme.muted)
             if app.scanning { ProgressView().controlSize(.small).scaleEffect(0.8) }
             if let p = app.auProgress {
-                Text("· проверка плагинов \(p.done)/\(p.total)").font(.system(size: 12.5)).monospacedDigit().foregroundStyle(Theme.muted)
+                Text("· проверка плагинов \(p.done)/\(p.total)").font(.ui(12.5)).monospacedDigit().foregroundStyle(Theme.muted)
                 ProgressView().controlSize(.small).scaleEffect(0.7)
             }
             if app.leftoversLoading && app.result != nil {
-                Text("· ищу остатки удалённых плагинов…").font(.system(size: 12.5)).foregroundStyle(Theme.muted)
+                Text("· ищу остатки удалённых плагинов…").font(.ui(12.5)).foregroundStyle(Theme.muted)
                 ProgressView().controlSize(.small).scaleEffect(0.7)
+            } else if !app.leftovers.isEmpty {
+                // Не плашкой сверху: она появлялась через несколько секунд и сдвигала список под курсором
+                LinkButton(title: "Остатки удалённых: \(Fmt.n(app.leftovers.count, "группа", "группы", "групп"))", icon: "shippingbox") { app.openLeftovers() }
+                    .help("Плагинов уже нет, а их файлы остались на диске. Нажми, чтобы посмотреть")
             }
         }
+        .frame(height: 24)
     }
 
     var text: String {

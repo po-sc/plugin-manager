@@ -8,71 +8,27 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            TitleBar()
+            Rectangle().fill(Theme.line).frame(height: 1)
             if app.mode == .plugins {
                 HeaderView()
-                    .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 8)
-                Rectangle().fill(Theme.line).frame(height: 1)
-                PluginListView()
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 10)
+                PluginListView().background(Theme.screen)
             } else {
-                UpdateBanner().padding(.horizontal, 20).padding(.top, 12)
+                UpdateBanner().padding(.horizontal, 20).padding(.top, 14)
                 LibrariesView()
             }
+            SelectionBar()   // под списком, а не поверх: иначе нажатия уходили строкам под панелью
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { SelectionBar() }
         .background(Theme.bg)
         .frame(minWidth: 960, minHeight: 600)
-        .toolbarBackground(Theme.bg, for: .windowToolbar)
-        .navigationTitle("Плагины на Mac")
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                Picker("Раздел", selection: $app.mode) {
-                    Label("Плагины", systemImage: "puzzlepiece.extension").tag(AppState.Mode.plugins)
-                    Label("Библиотеки", systemImage: "books.vertical").tag(AppState.Mode.libraries)
-                }
-                .pickerStyle(.segmented)
-                .labelStyle(.titleAndIcon)
-                .frame(width: 260)
-                .help("Плагины или звуковые библиотеки")
-            }
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button { app.showCleanup = true } label: {
-                    Label(app.cleanup.isEmpty ? "Очистка" : "Очистка (\(app.cleanup.count))", systemImage: "wand.and.stars")
-                }
-                .help("Что можно убрать: форматы, которые не нужны твоим DAW, старые версии")
-                .disabled(app.result == nil || app.deleting)
-                Button { app.showAUCheck = true } label: {
-                    Label(app.auProblems.isEmpty ? "Проверка" : "Проверка (\(app.auProblems.count))", systemImage: "checkmark.shield")
-                }
-                .help("Проверить плагины всех форматов: подпись, Apple Silicon, карантин; AU — ещё и как Logic (auval)")
-                .disabled(app.result == nil)
-                Button { app.showHistory = true } label: { Label("История", systemImage: "clock.arrow.circlepath") }
-                    .help("Что установлено, обновлено и удалено — с возможностью вернуть")
-                Menu {
-                    Button("Отчёт PDF…") { app.export(.pdf) }
-                    Button("Отчёт HTML…") { app.export(.html) }
-                    Divider()
-                    Button("Список для переезда на новый Мак (PDF)…") { app.exportMigration(pdf: true) }
-                    Button("Список для переезда на новый Мак (HTML)…") { app.exportMigration(pdf: false) }
-                    Divider()
-                    Button("Таблица CSV (Excel, Numbers)…") { app.export(.csv) }
-                } label: { Label("Экспорт", systemImage: "square.and.arrow.up") }
-                .help("Сохранить список плагинов (⌘E — CSV)")
-                .disabled(!app.canExport)
-                Button { app.rescan() } label: {
-                    if app.scanning { ProgressView().controlSize(.small) } else { Label("Пересканировать", systemImage: "arrow.clockwise") }
-                }
-                .help("Пересканировать (⌘R)")
-                .disabled(!app.canRescan)
-            }
-        }
-        .searchable(text: $app.query, placement: .toolbar, prompt: app.mode == .plugins ? "Поиск по вендору или плагину" : "Поиск библиотеки")
+        .ignoresSafeArea(.container, edges: .top)
+        .font(.ui(13)).foregroundStyle(Theme.text).tint(Theme.accent)
         .sheet(isPresented: $app.showConfirm, onDismiss: { app.withRelated = false }) { ConfirmSheet().environmentObject(app).sheetStyle() }
         .sheet(isPresented: $app.showLeftovers) { LeftoversSheet().environmentObject(app).sheetStyle() }
         .sheet(isPresented: $app.showHistory) { HistorySheet().environmentObject(app).sheetStyle() }
         .sheet(isPresented: $app.showCleanup) { CleanupSheet().environmentObject(app).sheetStyle() }
         .sheet(isPresented: $app.showAUCheck) { AUCheckSheet().environmentObject(app).sheetStyle() }
-        .onChange(of: app.focusSearchTick) { _ in focusToolbarSearch() }
         .onChange(of: app.result?.scannedAt) { _ in VendorIcons.shared.load(app.vendors) }
         .onAppear {
             if app.result == nil { app.rescan() }
@@ -82,19 +38,114 @@ struct ContentView: View {
     }
 }
 
-/// Cmd+F: фокус в системное поле поиска тулбара.
-@MainActor
-func focusToolbarSearch() {
-    guard let w = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible }) else { return }
-    if let item = w.toolbar?.items.compactMap({ $0 as? NSSearchToolbarItem }).first {
-        item.beginSearchInteraction()
-        return
+/// Шапка окна: имя, раздел, поиск и действия. Одна плоская полоса вместо системного тулбара.
+struct TitleBar: View {
+    @EnvironmentObject var app: AppState
+    @State private var fullScreen = false
+
+    var body: some View {
+        HStack(spacing: 18) {
+            (Text("Plugin").foregroundColor(Theme.fg) + Text("Manager").foregroundColor(Theme.accentText))
+                .font(.ui(16, .semibold)).lineLimit(1).fixedSize()
+                .allowsHitTesting(false)
+            Segments(items: [(AppState.Mode.plugins, "Плагины"), (.libraries, "Библиотеки")], selection: $app.mode)
+                .help("Плагины или звуковые библиотеки (⌘1, ⌘2)")
+            SearchField(prompt: app.mode == .plugins ? "Вендор, плагин или заметка" : "Поиск библиотеки")
+                .frame(minWidth: 150, maxWidth: 300)
+            Spacer(minLength: 0)
+            ViewThatFits(in: .horizontal) {
+                actions(labels: true)
+                actions(labels: false)
+            }
+            .layoutPriority(-1)
+        }
+        // Слева — кнопки окна: тот же отступ после них, что и между остальными частями шапки; на полном экране их нет
+        .padding(.leading, fullScreen ? 20 : 98).padding(.trailing, 20)
+        .frame(height: UI.headerHeight)
+        .background(WindowDragArea())
+        .background(WindowSetup(fullScreen: $fullScreen))
+        .background(Theme.bg)
     }
-    // запасной путь: найти NSSearchField в иерархии тулбара
-    func find(_ v: NSView) -> NSSearchField? {
-        if let f = v as? NSSearchField { return f }
-        for s in v.subviews { if let f = find(s) { return f } }
-        return nil
+
+    @ViewBuilder private func actions(labels: Bool) -> some View {
+        HStack(spacing: 6) {
+            HeaderButton(title: "Очистка", icon: "wand.and.stars", count: app.cleanup.count, label: labels,
+                         help: "Что можно убрать: форматы, которые не нужны твоим DAW, дубликаты, старые версии (⇧⌘K)") { app.showCleanup = true }
+                .disabled(app.result == nil || app.deleting)
+            HeaderButton(title: "Проверка", icon: "checkmark.shield", count: app.auProblems.count, label: labels,
+                         help: "Проверить плагины всех форматов: загружаются ли, подпись, Apple Silicon, карантин") { app.showAUCheck = true }
+                .disabled(app.result == nil)
+            HeaderButton(title: "История", icon: "clock.arrow.circlepath", count: 0, label: labels,
+                         help: "Что установлено, обновлено и удалено — с возможностью вернуть (⌘Y)") { app.showHistory = true }
+            ExportMenu()
+            if app.scanning {
+                ProgressView().controlSize(.small).frame(width: 30, height: UI.buttonHeight)
+            } else {
+                IconButton(systemImage: "arrow.clockwise", help: "Пересканировать (⌘R)", plate: true) { app.rescan() }
+                    .disabled(!app.canRescan)
+            }
+        }
+        .fixedSize()
     }
-    if let root = w.contentView?.superview, let f = find(root) { w.makeFirstResponder(f) }
+}
+
+/// Кнопка шапки: значок, слово (если помещается) и число найденного.
+struct HeaderButton: View {
+    var title: String
+    var icon: String
+    var count: Int
+    var label: Bool
+    var help: String
+    var action: () -> Void
+    @State private var hover = false
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: icon).font(.system(size: 12.5, weight: .medium))
+                if label { Text(title).font(.ui(12.5, .medium)) }
+                if count > 0 { Text("\(count)").font(.mono(11, .medium)).foregroundStyle(Theme.accentText) }
+            }
+            .padding(.horizontal, label ? 11 : 8).frame(minWidth: 30).frame(height: UI.buttonHeight)
+            .foregroundStyle(Theme.text)
+            .background(RoundedRectangle(cornerRadius: UI.radius, style: .continuous).fill(Theme.plate))
+            .hoverFill(hover, radius: UI.radius)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .onHover { hover = $0 }
+        .help(label ? help : title + ". " + help)
+        .accessibilityLabel(count > 0 ? "\(title), найдено: \(count)" : title)
+    }
+}
+
+struct ExportMenu: View {
+    @EnvironmentObject var app: AppState
+    @State private var hover = false
+    var body: some View {
+        Menu {
+            Button("Отчёт PDF…") { app.export(.pdf) }
+            Button("Отчёт HTML…") { app.export(.html) }
+            Divider()
+            Button("Список для переезда на новый Мак (PDF)…") { app.exportMigration(pdf: true) }
+            Button("Список для переезда на новый Мак (HTML)…") { app.exportMigration(pdf: false) }
+            Divider()
+            Button("Таблица CSV (Excel, Numbers)…") { app.export(.csv) }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "square.and.arrow.up").font(.system(size: 12.5, weight: .medium))
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.faint)
+            }
+            .padding(.horizontal, 9).frame(height: UI.buttonHeight)
+            .foregroundStyle(Theme.text)
+            .background(RoundedRectangle(cornerRadius: UI.radius, style: .continuous).fill(Theme.plate))
+            .hoverFill(hover, radius: UI.radius)
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        .onHover { hover = $0 }
+        .fixedSize()
+        .help("Сохранить список плагинов (⌘E — CSV)")
+        .accessibilityLabel("Экспорт")
+        .disabled(!app.canExport)
+    }
 }

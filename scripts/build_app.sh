@@ -28,6 +28,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/ru.lproj"
 cp "$BIN" "$APP/Contents/MacOS/PluginManager"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+cp -R Resources/Fonts "$APP/Contents/Resources/Fonts"
 # ru.lproj — чтобы стандартные меню (Правка, Окно) были на русском
 printf '"CFBundleName" = "Plugin Manager";\n' > "$APP/Contents/Resources/ru.lproj/InfoPlist.strings"
 

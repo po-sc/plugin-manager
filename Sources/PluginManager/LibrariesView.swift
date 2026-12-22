@@ -24,14 +24,14 @@ struct LibrariesView: View {
         }
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     LibTile(key: "Библиотеки", value: "\(app.libraries.count)", hint: Fmt.n(Set(app.libraries.map(\.vendor)).count, "вендор", "вендора", "вендоров"),
                             icon: "books.vertical.fill", tint: nil)
                     LibTile(key: "Место", value: app.librariesLoading && app.libSizes.isEmpty ? "…" : Fmt.size(app.librariesTotal),
                             hint: app.librariesLoading ? "считаю…" : "на подключённых дисках", icon: "internaldrive.fill", tint: nil)
                     let offline = app.libraries.filter { $0.status == .offline }.count
                     LibTile(key: "Не в сети", value: "\(offline)", hint: offline == 0 ? "все диски на месте" : "диск не подключён",
-                            icon: "externaldrive.badge.xmark", tint: offline == 0 ? Theme.ok : Theme.danger)
+                            icon: "externaldrive.badge.xmark", tint: offline == 0 ? Theme.ok : Theme.dangerText)
                 }
                 HStack(spacing: 8) {
                     Chip(title: "Добавить папку или диск…", icon: "plus", on: false) { app.addLibraryFolder() }
@@ -39,22 +39,21 @@ struct LibrariesView: View {
                     ForEach(app.libraryFolders, id: \.self) { f in
                         HStack(spacing: 4) {
                             Image(systemName: "folder").font(.system(size: 10))
-                            Text((f as NSString).lastPathComponent).font(.system(size: 12))
+                            Text((f as NSString).lastPathComponent).font(.ui(12))
                             Button { app.removeLibraryFolder(f) } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 11)) }
                                 .buttonStyle(.plain).foregroundStyle(Theme.muted).help("Не искать здесь")
                         }
-                        .padding(.horizontal, 9).padding(.vertical, 4)
-                        .background(Capsule().fill(Theme.panel)).overlay(Capsule().strokeBorder(Theme.line))
+                        .padding(.horizontal, 10).frame(height: UI.chipHeight)
+                        .background(RoundedRectangle(cornerRadius: UI.radius, style: .continuous).fill(Theme.plate))
                         .help(f)
                     }
                     Spacer()
                     SortMenu(modes: [.name, .size])
                 }
-                Text(app.librariesLoading ? "Ищу библиотеки…" : "Найдено по регистрациям вендоров (Native Instruments, Spectrasonics, Apple, AIR…), стандартным папкам и файлам библиотек. Библиотеки Apple можно только показать.")
-                    .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                Text(app.librariesLoading ? "Ищу библиотеки…" : "Библиотеки Apple можно только показать, удалить нельзя.")
+                    .font(.ui(12)).foregroundStyle(Theme.muted)
             }
-            .padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 10)
-            Rectangle().fill(Theme.line).frame(height: 1)
+            .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 10)
             ScrollView {
                 if libs.isEmpty {
                     VStack(spacing: 10) {
@@ -69,9 +68,10 @@ struct LibrariesView: View {
                             LibraryVendorCard(vendor: v, libs: groups[v]!)
                         }
                     }
-                    .padding(.horizontal, 20).padding(.vertical, 14)
+                    .padding(.horizontal, 20).padding(.vertical, 12)
                 }
             }
+            .background(Theme.screen)
         }
     }
 }
@@ -84,18 +84,17 @@ struct LibTile: View {
     var tint: Color?
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 5) {
-                Image(systemName: icon).font(.system(size: 10, weight: .bold))
-                Text(key.uppercased()).font(.system(size: 10.5, weight: .bold)).tracking(0.8)
+            HStack(spacing: 6) {
+                Image(systemName: icon).font(.system(size: 11, weight: .medium)).foregroundStyle(tint ?? Theme.faint)
+                Text(key).font(.ui(12.5, .semibold)).foregroundStyle(Theme.text)
             }
-            .frame(height: 14)  // значки разной высоты не меняют высоту плитки
-            .foregroundStyle(tint ?? Theme.muted)
-            Text(value).font(.system(size: 22, weight: .bold, design: .rounded)).monospacedDigit()
-            Text(hint).font(.system(size: 11)).foregroundStyle(Theme.muted).lineLimit(1)
+            .frame(height: 16)
+            Text(value).font(.mono(21, .medium)).foregroundStyle(Theme.fg)
+            Text(hint).font(.ui(11)).foregroundStyle(Theme.muted).lineLimit(1)
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
+        .padding(.horizontal, 13).padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .card(tint: tint ?? Theme.fg, radius: 14)
+        .card(fill: Theme.plate)
     }
 }
 
@@ -108,18 +107,18 @@ struct LibraryVendorCard: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 VendorAvatar(vendor: vendor, size: 26)
-                Text(vendor).font(.system(size: 14, weight: .semibold))
-                Text(Fmt.n(libs.count, "библиотека", "библиотеки", "библиотек")).font(.system(size: 12)).foregroundStyle(Theme.muted)
+                Text(vendor).font(.ui(14, .semibold))
+                Text(Fmt.n(libs.count, "библиотека", "библиотеки", "библиотек")).font(.ui(12)).foregroundStyle(Theme.muted)
                 Spacer()
                 Text(total > 0 ? Fmt.size(total) : "").font(Theme.mono).foregroundStyle(Theme.muted)
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
             ForEach(libs) { l in
-                Rectangle().fill(Theme.line).frame(height: 1)
+                Rectangle().fill(Theme.hair).frame(height: 1).padding(.horizontal, 14)
                 LibraryRow(lib: l)
             }
         }
-        .card(tint: VendorColor.of(vendor))
+        .card()
     }
 }
 
@@ -143,7 +142,7 @@ struct LibraryRow: View {
             Image(systemName: icon).font(.system(size: 14)).foregroundStyle(VendorColor.of(lib.vendor)).frame(width: 22).padding(.top, 2)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(lib.name).font(.system(size: 13, weight: .semibold))
+                    Text(lib.name).font(.ui(13, .semibold))
                     if let v = lib.version { Text(v).font(Theme.monoSmall).foregroundStyle(Theme.muted) }
                     StatusBadge(lib: lib)
                     if lib.isProtected { Badge(text: "системная", tint: Theme.muted) }
@@ -154,10 +153,10 @@ struct LibraryRow: View {
                 if let h = lib.host {
                     HStack(spacing: 4) {
                         Image(systemName: lib.hostInstalled == true ? "checkmark.circle.fill" : "questionmark.circle")
-                            .font(.system(size: 10))
+                            .font(.ui(10))
                             .foregroundStyle(lib.hostInstalled == true ? Theme.ok : Theme.muted)
                         Text(lib.hostInstalled == true ? "Используется: \(h)" : "Плагин не найден: \(h) — библиотека, возможно, не нужна")
-                            .font(.system(size: 11)).foregroundStyle(Theme.muted)
+                            .font(.ui(11)).foregroundStyle(Theme.muted)
                     }
                 }
             }
@@ -174,7 +173,7 @@ struct LibraryRow: View {
             .opacity(app.canTrash(lib) ? 1 : 0.35)
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
-        .background(hover ? Theme.fg.opacity(0.045) : .clear)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.fg.opacity(hover ? 0.05 : 0)).padding(.horizontal, 6))
         .onHover { hover = $0 }
     }
 }
@@ -185,7 +184,7 @@ struct StatusBadge: View {
         switch lib.status {
         case .installed: EmptyView()
         case .offline: Badge(text: "диск «\(lib.volume ?? "?")» не подключён", tint: Theme.warn)
-        case .missing: Badge(text: "файлов нет", tint: Theme.danger)
+        case .missing: Badge(text: "файлов нет", tint: Theme.dangerText)
         }
     }
 }
@@ -194,9 +193,9 @@ struct Badge: View {
     var text: String
     var tint: Color
     var body: some View {
-        Text(text).font(.system(size: 10.5, weight: .medium)).foregroundStyle(tint)
-            .padding(.horizontal, 6).padding(.vertical, 1)
-            .background(Capsule().fill(tint.opacity(0.12)))
+        Text(text).font(.ui(11, .medium)).foregroundStyle(tint)
+            .padding(.horizontal, 6).frame(height: 18)
+            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(tint.opacity(0.13)))
             .fixedSize()
     }
 }

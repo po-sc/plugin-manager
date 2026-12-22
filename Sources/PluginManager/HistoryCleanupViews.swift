@@ -28,13 +28,12 @@ struct HistorySheet: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("История").font(.system(size: 18, weight: .bold))
-                    Text("Что появилось, обновилось и ушло. Удалённое через приложение можно вернуть из Корзины одним нажатием.")
-                        .font(.system(size: 12.5)).foregroundStyle(Theme.muted)
+                    Text("История").font(.ui(17, .semibold)).foregroundStyle(Theme.fg)
+                    Text("Удалённое через приложение можно вернуть из Корзины.")
+                        .font(.ui(12.5)).foregroundStyle(Theme.muted)
                 }
                 Spacer()
-                Picker("", selection: $filter) { ForEach(Filter.allCases, id: \.self) { Text($0.rawValue).tag($0) } }
-                    .pickerStyle(.segmented).frame(width: 360)
+                Segments(items: Filter.allCases.map { ($0, $0.rawValue) }, selection: $filter)
             }
             ScrollView {
                 if events.isEmpty {
@@ -43,14 +42,13 @@ struct HistorySheet: View {
                 } else {
                     LazyVStack(alignment: .leading, spacing: 14) {
                         ForEach(order, id: \.self) { d in
-                            Text(dayTitle(d)).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.muted)
+                            Text(dayTitle(d)).font(.ui(12, .semibold)).foregroundStyle(Theme.muted)
                             VStack(spacing: 0) {
-                                ForEach(Array(days[d]!.enumerated()), id: \.element.id) { i, e in
-                                    if i > 0 { Rectangle().fill(Theme.line).frame(height: 1) }
+                                ForEach(days[d]!) { e in
                                     HistoryRow(event: e)
                                 }
                             }
-                            .card()
+                            .card(fill: Theme.deep)
                         }
                     }
                     .padding(2)
@@ -59,20 +57,20 @@ struct HistorySheet: View {
             .frame(height: 420)
             if app.deleting {
                 HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Возвращаю из Корзины…") }
-                    .font(.system(size: 12.5)).foregroundStyle(Theme.muted)
+                    .font(.ui(12.5)).foregroundStyle(Theme.muted)
             } else if let d = app.done {
                 HStack(spacing: 8) {
                     Image(systemName: d.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                        .foregroundStyle(d.isError ? Theme.danger : Theme.ok)
-                    Text(d.text + (d.detail.map { " " + $0 } ?? "")).font(.system(size: 12.5))
+                        .foregroundStyle(d.isError ? Theme.dangerText : Theme.ok)
+                    Text(d.text + (d.detail.map { " " + $0 } ?? "")).font(.ui(12.5))
                 }
             }
             HStack {
-                Text("Хранится на этом Маке: ~/Library/Application Support/Plugin Manager").font(.system(size: 11)).foregroundStyle(Theme.muted)
+                Text("Хранится на этом Маке: ~/Library/Application Support/Plugin Manager").font(.ui(11)).foregroundStyle(Theme.muted)
                 Spacer()
                 LinkButton(title: "Очистить историю", icon: "trash") { app.clearHistory() }
                     .disabled(app.history.events.isEmpty)
-                ToolButton(title: "Готово", shortcut: .defaultAction) { dismiss() }
+                ToolButton(title: "Готово", primary: true, shortcut: .defaultAction) { dismiss() }
             }
         }
         .padding(20)
@@ -98,7 +96,7 @@ struct HistoryRow: View {
         case .installed: return ("plus.circle.fill", Theme.ok, "Установлен \(event.name)")
         case .removed: return ("minus.circle.fill", Theme.muted, "Пропал \(event.name) (удалён не через приложение)")
         case .updated: return ("arrow.up.circle.fill", Theme.color(.AU), "Обновлён \(event.name): \(event.oldVersion.flatMap { $0.isEmpty ? nil : $0 } ?? "?") → \(event.version)")
-        case .deleted: return ("trash.circle.fill", Theme.danger, event.restored ? "Удалён \(event.name) — возвращён" : "Удалён в Корзину: \(event.name)")
+        case .deleted: return ("trash.circle.fill", Theme.dangerText, event.restored ? "Удалён \(event.name) — возвращён" : "Удалён в Корзину: \(event.name)")
         case .restored: return ("arrow.uturn.backward.circle.fill", Theme.ok, "Возвращён \(event.name)")
         }
     }
@@ -108,14 +106,14 @@ struct HistoryRow: View {
             Image(systemName: look.icon).font(.system(size: 16)).foregroundStyle(look.tint).frame(width: 22)
             if !event.vendor.isEmpty { VendorAvatar(vendor: event.vendor, size: 20) }
             VStack(alignment: .leading, spacing: 2) {
-                Text(look.title).font(.system(size: 13, weight: .medium))
+                Text(look.title).font(.ui(13, .medium))
                 HStack(spacing: 6) {
                     if !event.vendor.isEmpty { Text(event.vendor) }
                     if !event.version.isEmpty && event.kind != .updated { Text(event.version).font(Theme.monoSmall) }
                     if !event.items.isEmpty && event.kind == .deleted { Text(Fmt.n(event.items.count, "элемент", "элемента", "элементов")) }
                     Text(event.date, style: .time)
                 }
-                .font(.system(size: 11.5)).foregroundStyle(Theme.muted)
+                .font(.ui(11.5)).foregroundStyle(Theme.muted)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if event.kind == .deleted && !event.restored {
@@ -126,7 +124,7 @@ struct HistoryRow: View {
                 } else {
                     Text(event.items.contains { $0.trashed == nil } && event.items.allSatisfy { $0.trashed == nil }
                          ? "место в Корзине неизвестно" : "уже не в Корзине или место занято")
-                        .font(.system(size: 11)).foregroundStyle(Theme.muted)
+                        .font(.ui(11)).foregroundStyle(Theme.muted)
                 }
             }
         }
@@ -144,27 +142,27 @@ struct CleanupSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Очистка").font(.system(size: 18, weight: .bold))
+                Text("Очистка").font(.ui(17, .semibold)).foregroundStyle(Theme.fg)
                 Text("Что можно убрать, не потеряв нужное. «Отметить» ставит галочки в списке — дальше обычное подтверждение, всё уходит в Корзину.")
-                    .font(.system(size: 12.5)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                    .font(.ui(12.5)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text("Твои DAW").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.muted)
+                Text("Твои DAW").font(.ui(12, .semibold)).foregroundStyle(Theme.muted)
                 if app.cleanupLoading {
-                    HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Ищу DAW…") }.font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Ищу DAW…") }.font(.ui(12)).foregroundStyle(Theme.muted)
                 } else if app.daws.isEmpty {
-                    Text("Не нашёл ни одной DAW в «Программах» — подсказки по форматам выключены.").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    Text("Не нашёл ни одной DAW в «Программах» — подсказки по форматам выключены.").font(.ui(12)).foregroundStyle(Theme.muted)
                 } else {
                     HStack(spacing: 8) {
                         ForEach(app.daws, id: \.name) { d in
                             HStack(spacing: 6) {
                                 Image(nsImage: NSWorkspace.shared.icon(forFile: d.path)).resizable().frame(width: 18, height: 18)
-                                Text(d.name).font(.system(size: 12.5, weight: .medium)).lineLimit(1).fixedSize()
+                                Text(d.name).font(.ui(12.5, .medium)).lineLimit(1).fixedSize()
                                 Text(d.formats.sorted().map(\.rawValue).joined(separator: " · ")).font(Theme.monoSmall).foregroundStyle(Theme.muted)
                                     .lineLimit(1).fixedSize()
                             }
-                            .padding(.horizontal, 10).padding(.vertical, 5)
-                            .card(radius: 10)
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .card(radius: 9, fill: Theme.deep)
                         }
                     }
                 }
@@ -189,7 +187,7 @@ struct CleanupSheet: View {
             .frame(height: 340)
             HStack {
                 Spacer()
-                ToolButton(title: "Готово", shortcut: .defaultAction) { dismiss() }
+                ToolButton(title: "Готово", primary: true, shortcut: .defaultAction) { dismiss() }
             }
         }
         .padding(20)
@@ -208,13 +206,13 @@ struct CleanupCard: View {
             Image(systemName: icon).font(.system(size: 20)).foregroundStyle(Theme.muted).frame(width: 28)
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text(s.title).font(.system(size: 14, weight: .semibold))
+                    Text(s.title).font(.ui(14, .semibold))
                     Spacer()
-                    Text(app.cleanupSize(s).map(Fmt.size) ?? "считаю…").font(.system(size: 14, weight: .bold, design: .rounded))
+                    Text(app.cleanupSize(s).map(Fmt.size) ?? "считаю…").font(.mono(14, .medium))
                 }
                 Text("\(Fmt.n(s.pluginCount, "плагин", "плагина", "плагинов")), \(Fmt.n(s.files.count, "файл", "файла", "файлов"))")
-                    .font(.system(size: 12)).foregroundStyle(Theme.muted)
-                Text(s.detail).font(.system(size: 12)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                    .font(.ui(12)).foregroundStyle(Theme.muted)
+                Text(s.detail).font(.ui(12)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Spacer()
                     ToolButton(title: "Отметить в списке", icon: "checkmark.circle") { app.applyCleanup(s) }
@@ -223,6 +221,6 @@ struct CleanupCard: View {
             }
         }
         .padding(14)
-        .card()
+        .card(fill: Theme.deep)
     }
 }

@@ -9,14 +9,14 @@ struct SelectionBar: View {
     var body: some View {
         VStack(spacing: 0) {
             if let d = app.done {
-                bar(color: d.isError ? Theme.danger : Theme.ok) {
+                bar(color: d.isError ? Theme.dangerText : Theme.ok) {
                     Image(systemName: d.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                        .font(.system(size: 16))
-                        .foregroundStyle(d.isError ? Theme.danger : Theme.ok)
+                        .font(.ui(16))
+                        .foregroundStyle(d.isError ? Theme.dangerText : Theme.ok)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(d.text).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.fg)
+                        Text(d.text).font(.ui(13, .semibold)).foregroundStyle(Theme.fg)
                         if let detail = d.detail {
-                            Text(detail).font(.system(size: 12)).foregroundStyle(Theme.muted)
+                            Text(detail).font(.ui(12)).foregroundStyle(Theme.muted)
                         }
                     }
                     .fixedSize(horizontal: false, vertical: true)
@@ -31,11 +31,11 @@ struct SelectionBar: View {
                 }
             }
             if !app.selection.isEmpty || app.deleting {
-                bar(color: Theme.danger) {
+                bar(color: Theme.accent) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(app.deleting ? "Переношу…" : app.selectionTitle)
-                            .font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.fg)
-                        Text(sizeText).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.muted)
+                            .font(.ui(14.5, .semibold)).foregroundStyle(Theme.fg)
+                        Text(sizeText).font(.ui(12)).monospacedDigit().foregroundStyle(Theme.muted)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     if app.deleting { ProgressView().controlSize(.small) }
@@ -69,8 +69,9 @@ struct SelectionBar: View {
         HStack(spacing: 14) { content() }
             .padding(.horizontal, 20).padding(.vertical, 11)
             .frame(maxWidth: .infinity)
-            .background(Theme.panel.shadow(.drop(color: .black.opacity(0.12), radius: 10, y: -4)))
-            .overlay(alignment: .top) { Rectangle().fill(color).frame(height: 2) }
+            .background(Theme.bg)
+            .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
+            .overlay(alignment: .topLeading) { Capsule().fill(color).frame(width: 28, height: 2).padding(.leading, 20) }
     }
 }
 
@@ -92,9 +93,9 @@ struct ConfirmSheet: View {
 
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Удалить в Корзину?").font(.system(size: 18, weight: .bold))
+                Text("Удалить в Корзину?").font(.ui(17, .semibold)).foregroundStyle(Theme.fg)
                 Text("\(app.selectionTitle). Всё можно вернуть из Корзины. Для системных файлов macOS спросит пароль администратора.")
-                    .font(.system(size: 12.5)).foregroundStyle(Theme.muted)
+                    .font(.ui(12.5)).foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -106,14 +107,13 @@ struct ConfirmSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(height: listHeight(lines: lines, max: 170))
-            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.bg))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line))
+            .well()
 
             RelatedSection(extra: extra)
 
             HStack {
                 Text("Итого: \(Fmt.n(pluginPaths.count + extra.count, "элемент", "элемента", "элементов")), \(sizeKnown ? Fmt.size(total) : "считаю размер…")")
-                    .font(.system(size: 13, weight: .semibold)).monospacedDigit()
+                    .font(.ui(13, .semibold)).monospacedDigit()
                 Spacer()
                 ToolButton(title: "Отмена", shortcut: .cancelAction) { dismiss() }
                 DangerButton(title: "Удалить в Корзину",
@@ -141,7 +141,7 @@ struct PendingGroupView: View {
     var group: PendingGroup
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(group.title).font(.system(size: 12.5, weight: .semibold))
+            Text(group.title).font(.ui(12.5, .semibold))
             ForEach(group.paths, id: \.self) { p in PathSizeLine(path: p, size: app.size(of: p)) }
         }
     }
@@ -156,24 +156,26 @@ struct RelatedSection: View {
         let wholeEmpty = app.summary.whole.isEmpty
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Toggle(isOn: $app.withRelated) { Text("Удалить также данные плагинов: пресеты, настройки, документацию") }
-                    .toggleStyle(.checkbox)
-                    .disabled(wholeEmpty)
+                TriCheckbox(state: app.withRelated ? .all : .none, action: { app.withRelated.toggle() }, label: "Удалить также данные плагинов")
+                Text("Удалить также данные плагинов: пресеты, настройки, документацию").font(.ui(12.5, .medium))
+                    .foregroundStyle(wholeEmpty ? Theme.ghost : Theme.text)
+                    .onTapGesture { if !wholeEmpty { app.withRelated.toggle() } }
                 if app.withRelated && app.relatedLoading {
                     ProgressView().controlSize(.small)
-                    Text("ищу файлы плагинов (в первый раз — до 20 с)…").font(.system(size: 11.5)).foregroundStyle(Theme.muted)
+                    Text("ищу файлы плагинов (в первый раз — до 20 с)…").font(.ui(11.5)).foregroundStyle(Theme.muted)
                 }
             }
+            .disabled(wholeEmpty)
             if wholeEmpty {
-                Text("Доступно, когда плагин выбран целиком.").font(.system(size: 11.5)).foregroundStyle(Theme.muted)
+                Text("Доступно, когда плагин выбран целиком.").font(.ui(11.5)).foregroundStyle(Theme.muted)
             } else if app.withRelated && !app.relatedLoading {
                 if groups.isEmpty {
                     Text("Других файлов этих плагинов не найдено.")
-                        .font(.system(size: 11.5)).foregroundStyle(Theme.muted)
+                        .font(.ui(11.5)).foregroundStyle(Theme.muted)
                 } else {
                     let found = groups.flatMap(\.items)
                     Text("Найдено: \(Fmt.n(found.count, "элемент", "элемента", "элементов")), \(Fmt.size(found.map(\.size).reduce(0, +))). Отмечено: \(extra.count).")
-                        .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                        .font(.ui(12)).foregroundStyle(Theme.muted)
                     RelatedList(groups: groups)
                 }
             }
@@ -194,7 +196,7 @@ struct TierLegend: View {
                 Text("проверь сам — причина под путём")
             }
         }
-        .font(.system(size: 11.5)).foregroundStyle(Theme.muted)
+        .font(.ui(11.5)).foregroundStyle(Theme.muted)
         .accessibilityElement(children: .combine)
     }
 }
@@ -236,8 +238,7 @@ struct RelatedList: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(height: itemsHeight(groups: groups.count, items: itemCount, max: 200))
-            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.bg))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line))
+            .well()
         }
     }
 }
@@ -250,7 +251,7 @@ struct GroupHeader: View {
     var body: some View {
         HStack(spacing: 8) {
             TriCheckbox(state: state, action: toggle, label: "Выбрать всю группу \(title)")
-            Text(title).font(.system(size: 12.5, weight: .semibold))
+            Text(title).font(.ui(12.5, .semibold))
             if let size { Text(Fmt.size(size)).font(Theme.monoSmall).foregroundStyle(Theme.muted) }
         }
     }
@@ -280,17 +281,17 @@ struct ItemRow: View {
                 HStack(spacing: 6) {
                     let tag = SourceTag.of(item)
                     Text(tag.label)
-                        .font(.system(size: 10.5)).foregroundStyle(Theme.muted)
+                        .font(.ui(10.5)).foregroundStyle(Theme.muted)
                         .padding(.horizontal, 5).padding(.vertical, 1)
-                        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
+                        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Theme.fg.opacity(0.08)))
                         .help(tag.help)
                     if let note = item.note {
-                        Text(note).font(.system(size: 11))
+                        Text(note).font(.ui(11))
                             .foregroundStyle(item.tier == .confirm ? Theme.warn : Theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if locked {
-                        Text("входит в отмеченную папку выше").font(.system(size: 11)).foregroundStyle(Theme.muted)
+                        Text("входит в отмеченную папку выше").font(.ui(11)).foregroundStyle(Theme.muted)
                     }
                 }
             }
@@ -331,30 +332,6 @@ struct PathSizeLine: View {
 
 // MARK: - Остатки удалённых плагинов
 
-/// Плашка над счётчиками: найдены остатки удалённых плагинов.
-struct LeftoversCallout: View {
-    @EnvironmentObject var app: AppState
-    var body: some View {
-        let total = app.leftovers.map(\.size).reduce(0, +)
-        HStack(spacing: 12) {
-            Image(systemName: "shippingbox.fill").font(.system(size: 16)).foregroundStyle(Theme.warn)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Найдены остатки удалённых плагинов: \(Fmt.n(app.leftovers.count, "группа", "группы", "групп")), \(Fmt.size(total))")
-                    .font(.system(size: 13.5, weight: .semibold))
-                Text("Самих плагинов уже нет, а их файлы — настройки, пресеты, документация — остались на диске.")
-                    .font(.system(size: 12)).foregroundStyle(Theme.muted)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            LinkButton(title: "Скрыть", icon: "eye.slash") { app.leftoversHidden = true }
-                .help("Скрыть до следующего сканирования")
-            ToolButton(title: "Посмотреть", icon: "list.bullet.rectangle") { app.openLeftovers() }
-        }
-        .padding(.horizontal, 14).padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card(tint: Theme.warn, selected: true)
-    }
-}
-
 /// Лист с остатками удалённых плагинов.
 struct LeftoversSheet: View {
     @EnvironmentObject var app: AppState
@@ -367,9 +344,9 @@ struct LeftoversSheet: View {
         let all = app.leftovers.flatMap(\.items).map(\.path)
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Остатки удалённых плагинов").font(.system(size: 18, weight: .bold))
+                Text("Остатки удалённых плагинов").font(.ui(17, .semibold)).foregroundStyle(Theme.fg)
                 Text("Плагинов уже нет, а эти файлы остались. Всё уходит в Корзину — можно вернуть.")
-                    .font(.system(size: 12.5)).foregroundStyle(Theme.muted)
+                    .font(.ui(12.5)).foregroundStyle(Theme.muted)
             }
             HStack(spacing: 14) {
                 LinkButton(title: "Выбрать все", icon: "checkmark.square") { app.leftoversOff = [] }
@@ -404,11 +381,10 @@ struct LeftoversSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(height: itemsHeight(groups: app.leftovers.count, items: itemCount, max: 360))
-            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.bg))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line))
+            .well()
             HStack {
                 Text("Выбрано: \(Fmt.n(chosen.count, "элемент", "элемента", "элементов")) из \(all.count), \(Fmt.size(size))")
-                    .font(.system(size: 13, weight: .semibold)).monospacedDigit()
+                    .font(.ui(13, .semibold)).monospacedDigit()
                 Spacer()
                 ToolButton(title: "Отмена", shortcut: .cancelAction) { dismiss() }
                 DangerButton(title: "Удалить в Корзину", disabled: chosen.isEmpty) { app.trashLeftovers() }

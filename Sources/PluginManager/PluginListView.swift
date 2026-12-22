@@ -24,7 +24,7 @@ struct PluginListView: View {
                 .frame(maxWidth: .infinity).padding(.top, 60)
             } else {
                 LazyVStack(spacing: 0) {
-                    Color.clear.frame(height: 4)
+                    Color.clear.frame(height: 6)
                     ForEach(rows) { row in
                         switch row {
                         case .vendor(let v, let ps, let open):
@@ -39,7 +39,8 @@ struct PluginListView: View {
                         }
                     }
                 }
-                Footnote().padding(.top, 14)
+                .padding(.horizontal, 20)
+                Footnote().padding(.top, 16).padding(.horizontal, 20)
             }
         }
         .disabled(app.deleting)
@@ -52,26 +53,23 @@ struct VendorHeader: View {
     var vendor: VendorGroup
     var visible: [Plugin]
     var open: Bool
+    @State private var hover = false
 
     var body: some View {
         let files = visible.flatMap(\.ownFiles)
         HStack(spacing: 12) {
             Image(systemName: "chevron.right")
-                .font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.muted)
+                .font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.muted)
                 .rotationEffect(.degrees(open ? 90 : 0))
                 .frame(width: 10)
             TriCheckbox(state: app.state(of: files), action: { app.toggle(files) }, label: "Выбрать все плагины \(vendor.vendor)")
             VendorAvatar(vendor: vendor.vendor, size: 24)
-            Text(vendor.vendor).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.fg)
+            Text(vendor.vendor).font(.ui(14, .semibold)).foregroundStyle(Theme.fg)
                 .lineLimit(1)
-            Text("\(visible.count)\(visible.count != vendor.plugins.count ? " из \(vendor.plugins.count)" : "") шт.")
-                .font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.muted)
+            Text("\(visible.count)\(visible.count != vendor.plugins.count ? " из \(vendor.plugins.count)" : "")")
+                .font(.mono(12)).foregroundStyle(Theme.muted)
             let vs = app.vendorSize(vendor)
-            if vs > 0 {
-                Text(Fmt.size(vs)).font(.system(size: 11.5, weight: .medium)).monospacedDigit().foregroundStyle(Theme.muted)
-                    .padding(.horizontal, 6).padding(.vertical, 1)
-                    .background(Capsule().fill(Theme.line.opacity(0.5)))
-            }
+            if vs > 0 { Text(Fmt.size(vs)).font(.mono(12)).foregroundStyle(Theme.faint) }
             Spacer(minLength: 8)
             HStack(spacing: 6) {
                 ForEach(PluginFormat.allCases, id: \.self) { f in
@@ -80,8 +78,10 @@ struct VendorHeader: View {
                 }
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, 9)
-        .background(CardBackground(top: true, bottom: !open))
+        .padding(.horizontal, 14).frame(height: 42)
+        .background(CardBackground(top: true, bottom: !open, fill: open ? Theme.panel : Theme.plate))
+        .overlay(CardShape(top: true, bottom: !open, closed: true).fill(Theme.fg.opacity(hover ? 0.05 : 0)).allowsHitTesting(false))
+        .onHover { hover = $0 }
         .contentShape(Rectangle())
         .onTapGesture { withAnimation(.easeOut(duration: 0.12)) { app.toggleVendor(vendor.vendor) } }
         .accessibilityElement(children: .contain)
@@ -95,18 +95,17 @@ struct VendorHeader: View {
 struct TableHeader: View {
     var body: some View {
         HStack(spacing: 0) {
-            Spacer().frame(width: 51)
-            Text("ПЛАГИН").frame(maxWidth: .infinity, alignment: .leading)
-            Text("УСТАНОВЛЕН").frame(width: 84, alignment: .trailing)
-            Text("РАЗМЕР").frame(width: 72, alignment: .trailing).padding(.trailing, 8)
+            Spacer().frame(width: UI.nameIndent)
+            Text("Плагин").frame(maxWidth: .infinity, alignment: .leading)
+            Text("Установлен").frame(width: 84, alignment: .trailing)
+            Text("Размер").frame(width: 72, alignment: .trailing).padding(.trailing, 8)
             ForEach(PluginFormat.allCases, id: \.self) { f in
                 Text(f.rawValue).foregroundStyle(Theme.color(f)).frame(width: 56)
             }
         }
-        .font(.system(size: 10.5, weight: .semibold)).tracking(0.8).foregroundStyle(Theme.muted)
-        .padding(.horizontal, 14).padding(.vertical, 7)
+        .font(.ui(11, .medium)).foregroundStyle(Theme.muted)
+        .padding(.horizontal, 14).padding(.top, 2).padding(.bottom, 6)
         .background(CardBackground(top: false, bottom: false))
-        .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 }
 
@@ -124,34 +123,41 @@ struct PluginRow: View {
         HStack(spacing: 0) {
             // Стрелка: строка раскрывается и показывает файлы
             Image(systemName: "chevron.right")
-                .font(.system(size: 8.5, weight: .bold)).foregroundStyle(Theme.muted.opacity(hover || open ? 1 : 0.55))
+                .font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.muted.opacity(hover || open ? 1 : 0.6))
                 .rotationEffect(.degrees(open ? 90 : 0))
-                .frame(width: 14)
-                .padding(.leading, 4).padding(.trailing, 4)
+                .frame(width: 10)
+                .padding(.trailing, 12)
             Group {
-                if files.isEmpty { Spacer() } else {
+                if files.isEmpty { Color.clear } else {
                     TriCheckbox(state: st, action: { app.toggle(files) }, label: "Выбрать \(plugin.name)")
                 }
             }
-            .frame(width: 15).padding(.trailing, 14)
+            .frame(width: 16, height: 16).padding(.trailing, 12)
+            StarButton(plugin: plugin, rowHover: hover).frame(width: 24).padding(.trailing, 12)
             PluginNameCell(plugin: plugin, hover: hover)
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(plugin.installedAt.map { Self.date.string(from: $0) } ?? "")
-                .font(.system(size: 11.5)).monospacedDigit().foregroundStyle(Theme.muted).frame(width: 84, alignment: .trailing)
+                .font(.mono(11)).foregroundStyle(Theme.muted).frame(width: 84, alignment: .trailing)
             Text(app.pluginSizes[plugin.id].map(Fmt.size) ?? "")
-                .font(.system(size: 11.5)).monospacedDigit().foregroundStyle(Theme.muted).frame(width: 72, alignment: .trailing)
+                .font(.mono(11)).foregroundStyle(Theme.muted).frame(width: 72, alignment: .trailing)
                 .padding(.trailing, 8)
             ForEach(PluginFormat.allCases, id: \.self) { f in FormatDot(plugin: plugin, format: f) }
         }
-        .padding(.horizontal, 14).padding(.vertical, 7)
+        .padding(.horizontal, 14).frame(height: 34)
         .background(
             ZStack {
                 CardBackground(top: false, bottom: last)
-                CardShape(top: false, bottom: last, closed: true)
-                    .fill(st != .none ? Theme.danger.opacity(0.09) : (hover ? Theme.fg.opacity(0.045) : .clear))
+                if open {
+                    // Раскрытый плагин и его файлы — один блок светлее панели
+                    CardShape(top: true, bottom: false, closed: true, r: 9).fill(Theme.plate).padding(.horizontal, 6)
+                } else {
+                    Rectangle().fill(Theme.hair).frame(height: 1).padding(.horizontal, 14).frame(maxHeight: .infinity, alignment: .top)
+                }
+                CardShape(top: true, bottom: !open, closed: true, r: 7)
+                    .fill(st != .none ? Theme.accent.opacity(0.14) : (hover ? Theme.fg.opacity(0.05) : .clear))
+                    .padding(.horizontal, 6).padding(.top, open ? 0 : 1)
             }
         )
-        .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1).padding(.horizontal, 1) }
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .onTapGesture { withAnimation(.easeOut(duration: 0.12)) { app.togglePlugin(plugin.id) } }
@@ -184,7 +190,7 @@ struct FilesRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 0) {
             if plugin.viaShell, let b = plugin.bundle {
                 FileLine(format: nil, path: b, deletable: true, tag: "бандл плагина")
             }
@@ -194,12 +200,14 @@ struct FilesRow: View {
                     FileLine(format: f, path: path, deletable: !shared, tag: tag(path, shared: shared))
                 }
             }
-            NoteField(plugin: plugin).padding(.top, 4)
+            NoteField(plugin: plugin)
         }
-        .padding(.leading, 36).padding(.trailing, 14).padding(.top, 8).padding(.bottom, 12)
+        // Галочки файлов стоят под именем плагина: видно, что это его части
+        .padding(.leading, UI.rowPadding + 10 + 12 + 16 + 12).padding(.trailing, UI.rowPadding).padding(.bottom, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(CardBackground(top: false, bottom: last, fill: Theme.bg))
-        .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1).padding(.horizontal, 1) }
+        .background(CardShape(top: false, bottom: true, closed: true, r: 9).fill(Theme.plate).padding(.horizontal, 6))
+        .padding(.bottom, last ? 8 : 6)
+        .background(CardBackground(top: false, bottom: last))
     }
 }
 
@@ -212,7 +220,8 @@ struct FileLine: View {
     @State private var copied = false
 
     var body: some View {
-        HStack(spacing: 8) {
+        let url = URL(fileURLWithPath: path)
+        HStack(spacing: 12) {
             Group {
                 if deletable {
                     TriCheckbox(state: app.selection.contains(path) ? .all : .none,
@@ -221,19 +230,19 @@ struct FileLine: View {
                     Color.clear
                 }
             }
-            .frame(width: 15, height: 15)
-            if let f = format { Pill(text: f.rawValue, color: Theme.color(f), filled: true, width: 46) }
+            .frame(width: 24, height: 16)
+            if let f = format { Pill(text: f.rawValue, color: Theme.color(f), width: 46) }
             else { Pill(text: "бандл", color: Theme.muted, width: 46) }
-            Text(path)
-                .font(Theme.monoSmall)
-                .foregroundStyle(PathRules.isUnused(path) ? Theme.muted : Theme.fg)
-                .textSelection(.enabled)
+            Text(url.lastPathComponent).font(.ui(12.5, .medium))
+                .foregroundStyle(PathRules.isUnused(path) ? Theme.muted : Theme.text)
+                .lineLimit(1).truncationMode(.middle).layoutPriority(1)
+            Text(url.deletingLastPathComponent().path).font(Theme.monoSmall).foregroundStyle(Theme.muted)
+                .lineLimit(1).truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
             if let t = tag {
-                Text(t).font(.system(size: 10.5)).foregroundStyle(Theme.muted)
-                    .padding(.horizontal, 6).padding(.vertical, 1)
-                    .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.line, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
+                Text(t).font(.ui(11)).foregroundStyle(Theme.muted)
+                    .padding(.horizontal, 6).frame(height: 18)
+                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Theme.fg.opacity(0.08)))
                     .fixedSize()
             }
             IconButton(systemImage: "folder", help: "Показать в Finder") { Finder.reveal(path) }
@@ -243,6 +252,11 @@ struct FileLine: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied = false }
             }
         }
+        .frame(height: 30)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.fg.opacity(0.07)).frame(height: 1) }
+        .help(path)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(path)
     }
 }
 
@@ -256,16 +270,16 @@ struct Footnote: View {
                        "формат есть, но отключён: лежит в «Plug-Ins (Unused)», DAW его не загружают. Отключить и включить — кнопками внизу, когда что-то выбрано")
                 legend(Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(Theme.accent),
                        "избранное — звёздочка появляется при наведении на строку; заметка — в раскрытой строке")
-                legend(Text("–").foregroundStyle(Theme.line), "формата нет")
+                legend(Capsule().fill(Theme.ghost).frame(width: 7, height: 1.5), "формата нет")
                 Text("Waves: сами плагины лежат в /Applications/Waves/Plug-Ins V…, а DAW видит их через общую WaveShell той же версии. Удаляется только бандл плагина, WaveShell не трогается.")
                 Text("Моно и сайдчейн-варианты (Mono, SC, (m)) объединены с основным плагином — их файлы видны, если раскрыть строку.")
                 Text("Клик по вендору раскрывает его плагины, клик по плагину — его файлы. Галочки: на вендоре — все его плагины, на плагине — все файлы, на файле — только этот формат.")
             }
-            .font(.system(size: 12)).foregroundStyle(Theme.muted)
+            .font(.ui(12)).foregroundStyle(Theme.muted)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 6)
         } label: {
-            Text("Что значат кружки, галочки и строки?").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.muted)
+            Text("Что значат кружки, галочки и строки?").font(.ui(12, .medium)).foregroundStyle(Theme.muted)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.bottom, 16)
@@ -285,8 +299,8 @@ struct StarButton: View {
         let on = app.notes.isFavorite(plugin)
         Button { app.toggleFavorite(plugin) } label: {
             Image(systemName: on ? "star.fill" : "star")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(on ? Theme.accent : Theme.muted)
+                .font(.ui(11, .semibold))
+                .foregroundStyle(on ? Theme.accentText : Theme.muted)
                 .opacity(on || rowHover ? 1 : 0)
                 .frame(width: 14, height: 16)
                 .contentShape(Rectangle())
@@ -306,18 +320,21 @@ struct NoteField: View {
     @State private var dirty = false
     @FocusState private var focused: Bool
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "note.text").font(.system(size: 11)).foregroundStyle(Theme.muted).frame(width: 15)
-            TextField("Заметка: «купил», «демо до 1 марта», «не нравится»…", text: $text)
-                .textFieldStyle(.plain).font(.system(size: 12))
+        HStack(spacing: 12) {
+            Image(systemName: "square.and.pencil").font(.system(size: 12)).foregroundStyle(focused ? Theme.accentText : Theme.faint).frame(width: 24)
+            TextField("", text: $text, prompt: Text("Заметка").foregroundColor(Theme.faint))
+                .textFieldStyle(.plain).font(.ui(12.5)).foregroundStyle(Theme.fg)
                 .focused($focused)
                 .onChange(of: text) { _ in dirty = true }
-                .onSubmit { commit() }
+                .onSubmit { commit(); focused = false }
                 .onChange(of: focused) { f in if !f { commit() } }
+                .accessibilityLabel("Заметка к плагину")
         }
-        .padding(.horizontal, 8).frame(height: 24)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Theme.panel))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(focused ? Theme.accent : Theme.line))
+        .frame(height: 30)
+        .contentShape(Rectangle())
+        .onTapGesture { focused = true }
+        .overlay(alignment: .top) { Rectangle().fill(focused ? Theme.accent : Theme.fg.opacity(0.07)).frame(height: 1) }
+        .help("Например: «купил», «демо до 1 марта»")
         .onAppear { text = app.notes.note(plugin); DispatchQueue.main.async { dirty = false } }
         .onDisappear { commit() }
         .onChange(of: app.notes.note(plugin)) { n in if !focused { text = n; DispatchQueue.main.async { dirty = false } } }
@@ -336,19 +353,18 @@ struct PluginNameCell: View {
     var hover: Bool
     var body: some View {
     HStack(spacing: 6) {
-        StarButton(plugin: plugin, rowHover: hover)
-        Text(plugin.name).fontWeight(.semibold).foregroundStyle(Theme.fg).lineLimit(1)
+        Text(plugin.name).font(.ui(13, .medium)).foregroundStyle(Theme.fg).lineLimit(1)
         if !plugin.version.isEmpty {
-            Text(plugin.version).font(Theme.monoSmall).foregroundStyle(Theme.muted).lineLimit(1)
+            Text(Fmt.version(plugin.version)).font(Theme.monoSmall).foregroundStyle(Theme.muted).lineLimit(1)
         }
         if plugin.viaShell && plugin.isDisabled(.AAX) {
-            Text("AAX-оболочка отключена").font(.system(size: 11)).foregroundStyle(Theme.warn).padding(.leading, 2)
+            Text("AAX-оболочка отключена").font(.ui(11)).foregroundStyle(Theme.warn).padding(.leading, 2)
         }
         if app.duplicateIDs.contains(plugin.id) {
             Badge(text: "дубликат", tint: Theme.warn).help("Одна и та же копия лежит в нескольких папках — раскрой строку")
         }
         if let (f, au) = app.auProblem(plugin) {
-            Badge(text: f.rawValue + ": " + au.title, tint: au.status == .intelOnly ? Theme.muted : Theme.danger)
+            Badge(text: f.rawValue + ": " + au.title, tint: au.status == .intelOnly ? Theme.muted : Theme.dangerText)
                 .help(au.explanation + (au.message.isEmpty ? "" : "\n" + au.message))
         }
         if app.hasDisabled(plugin) && !(plugin.viaShell) {
@@ -356,7 +372,7 @@ struct PluginNameCell: View {
         }
         let note = app.notes.note(plugin)
         if !note.isEmpty {
-            Text(note).font(.system(size: 11.5)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail)
+            Text(note).font(.ui(11.5)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail)
                 .help(note)
         }
     }

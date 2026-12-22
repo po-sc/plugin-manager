@@ -2,41 +2,41 @@ import SwiftUI
 import AppKit
 import PluginCore
 
-// MARK: - Карточка 2.0
+// MARK: - Панель
 
-/// Карточка: мягкий градиент поверх панели, тонкая рамка, лёгкая тень; при наведении — подсветка.
+/// Панель: одна плоская заливка, без рамки и тени. Если она о чём-то цветном, сверху короткая черта этого цвета.
 struct CardStyle: ViewModifier {
-    var tint: Color? = nil
+    var mark: Color? = nil
     var radius: CGFloat = 12
-    var selected = false
-    @State private var hover = false
+    var fill: Color = Theme.panel
 
     func body(content: Content) -> some View {
         content
-            .background(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(Theme.panel)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: radius, style: .continuous)
-                            .fill(LinearGradient(colors: [(tint ?? Theme.fg).opacity(hover || selected ? 0.10 : 0.05), .clear],
-                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
-                    )
-                    .shadow(color: .black.opacity(hover ? 0.12 : 0.06), radius: hover ? 8 : 4, y: hover ? 3 : 1)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(selected ? (tint ?? Theme.accent) : Theme.line.opacity(hover ? 1 : 0.8), lineWidth: selected ? 1.6 : 1)
-            )
-            .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
+            .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(fill))
+            .overlay(alignment: .topLeading) {
+                if let mark { Capsule().fill(mark).frame(width: 28, height: 2).padding(.leading, 14) }
+            }
     }
 }
 
 extension View {
-    /// Листы — на фоне приложения; системные кнопки («Готово», «Отмена») не перекрашиваем.
-    func sheetStyle() -> some View { background(Theme.bg) }
+    /// Листы: цвет панели и шрифт семейства.
+    func sheetStyle() -> some View { font(.ui(13)).foregroundStyle(Theme.text).background(Theme.panel) }
 
-    func card(tint: Color? = nil, radius: CGFloat = 12, selected: Bool = false) -> some View {
-        modifier(CardStyle(tint: tint, radius: radius, selected: selected))
+    func card(mark: Color? = nil, radius: CGFloat = 12, fill: Color = Theme.panel) -> some View {
+        modifier(CardStyle(mark: mark, radius: radius, fill: fill))
+    }
+
+    /// Углубление для списков внутри листов.
+    func well(radius: CGFloat = 10) -> some View {
+        background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Theme.deep))
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+
+    /// Подсветка под мышью поверх пластины.
+    func hoverFill(_ on: Bool, radius: CGFloat, strength: Double = 0.07) -> some View {
+        overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(Theme.fg.opacity(on ? strength : 0)).allowsHitTesting(false))
+            .animation(.easeOut(duration: 0.12), value: on)
     }
 }
 
@@ -122,7 +122,7 @@ final class VendorIcons: ObservableObject {
     }
 }
 
-/// Аватар вендора: его иконка с этого Мака или монограмма на цветном градиенте.
+/// Аватар вендора: его иконка с этого Мака или монограмма на его цвете.
 struct VendorAvatar: View {
     @ObservedObject private var icons = VendorIcons.shared
     var vendor: String
@@ -135,8 +135,8 @@ struct VendorAvatar: View {
             } else {
                 let c = VendorColor.of(vendor)
                 RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-                    .fill(LinearGradient(colors: [c.opacity(0.95), c.opacity(0.65)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .overlay(Text(VendorColor.initials(vendor)).font(.system(size: size * 0.4, weight: .bold, design: .rounded)).foregroundStyle(.white))
+                    .fill(c)
+                    .overlay(Text(VendorColor.initials(vendor)).font(.system(size: size * 0.42, weight: .semibold)).foregroundStyle(.white))
             }
         }
         .frame(width: size, height: size)
@@ -144,27 +144,31 @@ struct VendorAvatar: View {
     }
 }
 
-// MARK: - Капсула-переключатель
+// MARK: - Фильтр
 
+/// Кнопка-фильтр: выключена — пластина, включена — целиком акцентом с тёмным текстом.
 struct Chip: View {
     var title: String
     var icon: String? = nil
+    /// Сколько плагинов под фильтром — числом моноширинным.
+    var count: Int? = nil
     var on: Bool
     var action: () -> Void
     @State private var hover = false
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
-                if let icon { Image(systemName: icon).font(.system(size: 11, weight: .semibold)) }
-                Text(title).font(.system(size: 12.5, weight: on ? .semibold : .regular))
+            HStack(spacing: 6) {
+                if let icon { Image(systemName: icon).font(.system(size: 11, weight: .medium)) }
+                Text(title).font(.ui(12.5, on ? .semibold : .medium))
+                if let count { Text("\(count)").font(.mono(11, .medium)).foregroundStyle(on ? Theme.onAccent.opacity(0.75) : Theme.faint) }
             }
             .padding(.horizontal, 11).frame(height: UI.chipHeight)
-            .foregroundStyle(on ? Theme.onAccent : Theme.fg)
-            .background(Capsule().fill(on ? Theme.accent : Theme.panel))
-            .overlay(Capsule().strokeBorder(on ? Theme.accent : Theme.line.opacity(hover ? 1 : 0.8)))
-            .contentShape(Capsule())
+            .foregroundStyle(on ? Theme.onAccent : Theme.text)
+            .background(RoundedRectangle(cornerRadius: UI.radius, style: .continuous).fill(on ? Theme.accent : Theme.plate))
+            .hoverFill(hover, radius: UI.radius)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         .onHover { hover = $0 }
         .fixedSize()
         .accessibilityAddTraits(on ? .isSelected : [])

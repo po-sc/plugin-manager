@@ -493,8 +493,6 @@ final class AppState: ObservableObject {
 
     private var leftoversTask: Task<Void, Never>?
     @Published private(set) var leftoversLoading = false
-    /// Плашку остатков скрыли до следующего сканирования.
-    @Published var leftoversHidden = false
 
     func refreshLeftovers() {
         guard let r = result else { return }
@@ -502,7 +500,6 @@ final class AppState: ObservableObject {
         let receipts = receiptsTask
         leftoversTask?.cancel()
         leftoversLoading = true
-        leftoversHidden = false
         leftoversTask = Task {
             let index = await receipts.value
             let found = await Task.detached(priority: .utility) { RelatedFinder(allPlugins: all, receipts: index).leftovers() }.value

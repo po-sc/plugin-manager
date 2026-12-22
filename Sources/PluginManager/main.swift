@@ -133,7 +133,8 @@ struct PluginManagerApp: App {
         Window("Плагины на Mac", id: "main") {
             ContentView().environmentObject(app).environmentObject(updater)
         }
-        .defaultSize(width: 1000, height: 700)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1100, height: 740)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Пересканировать") { app.rescan() }
